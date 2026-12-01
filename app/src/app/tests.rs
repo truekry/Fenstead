@@ -400,6 +400,31 @@ fn find_ignores_case_and_is_unicode_safe() {
 }
 
 #[test]
+fn whole_word_find_skips_substrings_and_keeps_contractions() {
+    let text = "Mira miracle MIRA don't don Grüße grüßen";
+    let mira = find_char_ranges_opts(text, "Mira", false, true);
+    assert_eq!(mira.len(), 2);
+    let don = find_char_ranges_opts(text, "don", false, true);
+    assert_eq!(don.len(), 1);
+    let grusse = find_char_ranges_opts(text, "Grüße", true, true);
+    assert_eq!(grusse.len(), 1);
+}
+
+#[test]
+fn whole_word_replace_leaves_substrings_alone() {
+    let (replaced, count) = replace_all_in_text_opts("Mira miracle MIRA", "mira", "x", false, true);
+    assert_eq!(count, 2);
+    assert_eq!(replaced, "x miracle x");
+}
+
+#[test]
+fn the_next_match_after_a_replacement_wraps_around() {
+    assert_eq!(next_range_after(&[2..4, 10..12], 5), Some(1));
+    let only_one: Vec<Range<usize>> = std::iter::once(2..4).collect();
+    assert_eq!(next_range_after(&only_one, 5), Some(0));
+    assert_eq!(next_range_after(&[], 5), None);
+}
+#[test]
 fn replacing_every_match_keeps_the_words_around_them() {
     let text = "The door was red. Another door, then a third Door.";
     let (replaced, count) = replace_all_in_text(text, "door", "gate", false);
@@ -1218,6 +1243,10 @@ fn the_bin_survives_a_restart() {
     assert_eq!(loaded[0].title(), trash[0].title());
     assert_eq!(loaded[0].story_id(), trash[0].story_id());
 
+    // An emptied bin stays empty after a restart.
+    super::stories::save_trash(&dir, &[]);
+    assert!(super::stories::load_trash(&dir).is_empty());
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1225,13 +1254,43 @@ fn the_bin_survives_a_restart() {
 fn a_cached_find_matches_a_fresh_one_and_notices_edits() {
     let text = "Mira MIRA Mira";
     let mut cache = None;
-    let first = find_ranges_cached(&mut cache, text, "mira", false);
-    let second = find_ranges_cached(&mut cache, text, "mira", false);
+    let first = find_ranges_cached(&mut cache, text, "mira", false, false);
+    let second = find_ranges_cached(&mut cache, text, "mira", false, false);
     assert_eq!(first, second);
     assert_eq!(first, find_char_ranges(text, "mira", false));
 
-    let edited = find_ranges_cached(&mut cache, "Mira", "mira", false);
+    let edited = find_ranges_cached(&mut cache, "Mira", "mira", false, false);
     assert_eq!(edited.len(), 1);
-    let exact = find_ranges_cached(&mut cache, text, "Mira", true);
+    let exact = find_ranges_cached(&mut cache, text, "Mira", true, false);
     assert_eq!(exact, find_char_ranges(text, "Mira", true));
+}
+
+#[test]
+fn export_targets_for_docx_end_with_docx() {
+    let story = Library::sample().stories[0].clone();
+    let dir = std::env::temp_dir().join(format!("folio-docx-targets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("folder");
+
+    let targets = export_targets(&story, "Draft", &dir, ExportKind::Docx);
+    assert_eq!(targets.len(), 1);
+    assert!(targets[0].to_string_lossy().ends_with(".docx"));
+    assert_eq!(targets[0].file_name().unwrap(), "Draft.docx");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_targets_for_epub_end_with_epub() {
+    let story = Library::sample().stories[0].clone();
+    let dir = std::env::temp_dir().join(format!("folio-epub-targets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("folder");
+
+    let targets = export_targets(&story, "Draft", &dir, ExportKind::Epub);
+    assert_eq!(targets.len(), 1);
+    assert!(targets[0].to_string_lossy().ends_with(".epub"));
+    assert_eq!(targets[0].file_name().unwrap(), "Draft.epub");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

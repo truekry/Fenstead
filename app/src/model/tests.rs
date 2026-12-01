@@ -893,3 +893,250 @@ fn a_prompt_for_the_removed_describe_action_is_ignored() {
     let json = serde_json::to_string(&old).expect("serialize");
     assert!(!json.contains("describe"), "{json}");
 }
+
+#[test]
+fn toggling_bold_splits_and_merges_runs() {
+    let mut chapter = Library::sample().stories[0].chapters[0].clone();
+    chapter.body = "Mira".to_string();
+    chapter.formats.clear();
+
+    chapter.toggle_format(1..3, FormatAttr::Bold);
+    let segs = chapter.format_segments();
+    assert_eq!(segs.len(), 3);
+    assert_eq!(segs[0], (0..1, RunFormat::default()));
+    assert_eq!(
+        segs[1],
+        (
+            1..3,
+            RunFormat {
+                bold: true,
+                ..RunFormat::default()
+            }
+        )
+    );
+    assert_eq!(segs[2], (3..4, RunFormat::default()));
+
+    chapter.toggle_format(1..3, FormatAttr::Bold);
+    let segs = chapter.format_segments();
+    assert_eq!(segs, vec![(0..4, RunFormat::default())]);
+}
+
+#[test]
+fn typing_inside_bold_keeps_it_bold() {
+    let mut chapter = Library::sample().stories[0].chapters[0].clone();
+    chapter.body = "Mira".to_string();
+    chapter.formats.clear();
+    chapter.toggle_format(0..4, FormatAttr::Bold);
+
+    chapter.set_body("MiXra".to_string());
+    assert!(chapter.format_at(2).bold);
+
+    let mut chapter2 = Library::sample().stories[0].chapters[0].clone();
+    chapter2.body = "Mira".to_string();
+    chapter2.formats.clear();
+    chapter2.toggle_format(0..4, FormatAttr::Bold);
+    chapter2.set_body("Miraa".to_string());
+    assert!(!chapter2.format_at(4).bold);
+
+    let mut before = Library::sample().stories[0].chapters[0].clone();
+    before.body = "Mira".to_string();
+    before.formats.clear();
+    before.toggle_format(0..4, FormatAttr::Bold);
+    before.set_body("XMira".to_string());
+    assert!(before.format_at(0).bold);
+
+    let mut after = Library::sample().stories[0].chapters[0].clone();
+    after.body = "Mira".to_string();
+    after.formats.clear();
+    after.toggle_format(0..4, FormatAttr::Bold);
+    after.set_body("MiraX".to_string());
+    assert!(!after.format_at(4).bold);
+}
+
+#[test]
+fn deleting_text_shifts_and_shrinks_runs() {
+    let mut chapter = Library::sample().stories[0].chapters[0].clone();
+    chapter.body = "Mira Vale".to_string();
+    chapter.formats.clear();
+    chapter.toggle_format(0..4, FormatAttr::Bold);
+
+    chapter.set_body("Mi Vale".to_string());
+    assert_eq!(
+        chapter.format_segments(),
+        vec![
+            (
+                0..2,
+                RunFormat {
+                    bold: true,
+                    ..RunFormat::default()
+                }
+            ),
+            (2..7, RunFormat::default()),
+        ]
+    );
+}
+
+#[test]
+fn a_pending_format_styles_inserted_text() {
+    let bold = RunFormat {
+        bold: true,
+        ..RunFormat::default()
+    };
+    let mut runs = Vec::new();
+    adjust_formats_with(&mut runs, "Mira", "Miraa", Some(bold));
+    assert_eq!(
+        runs,
+        vec![FormatRun {
+            start: 4,
+            end: 5,
+            format: bold,
+        }]
+    );
+}
+
+#[test]
+fn a_pending_off_format_keeps_new_text_plain_inside_bold() {
+    let bold = RunFormat {
+        bold: true,
+        ..RunFormat::default()
+    };
+    let mut runs = vec![FormatRun {
+        start: 0,
+        end: 4,
+        format: bold,
+    }];
+    adjust_formats_with(&mut runs, "Mira", "Mirax", Some(RunFormat::default()));
+    assert_eq!(
+        runs,
+        vec![FormatRun {
+            start: 0,
+            end: 4,
+            format: bold,
+        }]
+    );
+}
+
+#[test]
+fn format_segments_cover_gaps_with_defaults() {
+    let mut chapter = Library::sample().stories[0].chapters[0].clone();
+    chapter.body = "Mira".to_string();
+    chapter.formats.clear();
+    chapter.toggle_format(1..3, FormatAttr::Bold);
+
+    let segs = chapter.format_segments();
+    assert_eq!(segs.len(), 3);
+    assert_eq!(segs[0], (0..1, RunFormat::default()));
+    assert_eq!(
+        segs[1],
+        (
+            1..3,
+            RunFormat {
+                bold: true,
+                ..RunFormat::default()
+            }
+        )
+    );
+    assert_eq!(segs[2], (3..4, RunFormat::default()));
+    assert_eq!(segs[0].0.start, 0);
+    assert_eq!(segs.last().unwrap().0.end, 4);
+}
+
+#[test]
+fn old_chapters_without_formats_load_empty() {
+    let old = r#"{"key":"k","title":"T","body":"hi"}"#;
+    let chapter: Chapter = serde_json::from_str(old).expect("old chapter");
+    assert!(chapter.formats.is_empty());
+}
+
+#[test]
+fn formats_survive_a_round_trip() {
+    let mut chapter = Library::sample().stories[0].chapters[0].clone();
+    chapter.body = "Mira".to_string();
+    chapter.formats.clear();
+    chapter.toggle_format(1..3, FormatAttr::Bold);
+
+    let json = serde_json::to_string(&chapter).expect("serialize");
+    let back: Chapter = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(back.formats, chapter.formats);
+}
+
+#[test]
+fn docx_file_name_keeps_a_single_extension() {
+    assert_eq!(
+        docx_file_name("The Lantern Coast"),
+        "The Lantern Coast.docx"
+    );
+    assert_eq!(docx_file_name("Draft.docx"), "Draft.docx");
+    assert_eq!(docx_file_name("   "), "Story.docx");
+}
+
+#[test]
+fn export_docx_writes_a_zip_with_document_xml() {
+    let story = Library::sample().stories[0].clone();
+    let dir = std::env::temp_dir().join(format!("folio-docx-export-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let path = export_docx(&story, "Moonlight Edition", &dir).expect("docx export");
+    assert_eq!(path.file_name().unwrap(), "Moonlight Edition.docx");
+    let bytes = fs::read(&path).expect("read docx");
+    assert!(bytes.starts_with(b"PK\x03\x04"), "zip signature");
+    // The package carries the document part as plain stored bytes.
+    assert!(bytes.windows(12).any(|w| w == b"document.xml"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_docx_writes_a_story_without_chapters() {
+    let mut story = Library::sample().stories[0].clone();
+    story.chapters.clear();
+    let dir = std::env::temp_dir().join(format!("folio-docx-empty-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let path = export_docx(&story, "Empty Story", &dir).expect("docx export");
+    assert!(path.exists());
+    let bytes = fs::read(&path).expect("read docx");
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn epub_file_name_keeps_a_single_extension() {
+    assert_eq!(
+        epub_file_name("The Lantern Coast"),
+        "The Lantern Coast.epub"
+    );
+    assert_eq!(epub_file_name("Draft.epub"), "Draft.epub");
+    assert_eq!(epub_file_name("   "), "Story.epub");
+}
+
+#[test]
+fn export_epub_writes_a_zip_starting_with_mimetype() {
+    let story = Library::sample().stories[0].clone();
+    let dir = std::env::temp_dir().join(format!("folio-epub-export-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let path = export_epub(&story, "Moonlight Edition", &dir).expect("epub export");
+    assert_eq!(path.file_name().unwrap(), "Moonlight Edition.epub");
+    let bytes = fs::read(&path).expect("read epub");
+    assert!(bytes.starts_with(b"PK\x03\x04"), "zip signature");
+    assert_eq!(&bytes[30..38], b"mimetype", "first entry name");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_epub_writes_a_story_without_chapters() {
+    let mut story = Library::sample().stories[0].clone();
+    story.chapters.clear();
+    let dir = std::env::temp_dir().join(format!("folio-epub-empty-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let path = export_epub(&story, "Empty Story", &dir).expect("epub export");
+    assert!(path.exists());
+    let bytes = fs::read(&path).expect("read epub");
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

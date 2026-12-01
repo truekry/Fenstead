@@ -58,6 +58,28 @@ impl FolioApp {
                 ui.add_space(4.0);
                 if export_choice(
                     ui,
+                    kind == ExportKind::Docx,
+                    "One Word document (.docx)",
+                    "Title page, a contents page written at export, then every chapter as Heading 1.",
+                )
+                .clicked()
+                {
+                    kind = ExportKind::Docx;
+                }
+                ui.add_space(4.0);
+                if export_choice(
+                    ui,
+                    kind == ExportKind::Epub,
+                    "One EPUB book (.epub)",
+                    "A book for e-readers with a title page, a table of contents and one chapter per section.",
+                )
+                .clicked()
+                {
+                    kind = ExportKind::Epub;
+                }
+                ui.add_space(4.0);
+                if export_choice(
+                    ui,
                     kind == ExportKind::Chapters,
                     "One text file per chapter",
                     "Plain .txt, one file per chapter: name_01_chapter.txt",
@@ -81,6 +103,8 @@ impl FolioApp {
                 };
                 let preview = match kind {
                     ExportKind::Pdf => crate::model::pdf_file_name(&stem),
+                    ExportKind::Docx => crate::model::docx_file_name(&stem),
+                    ExportKind::Epub => crate::model::epub_file_name(&stem),
                     ExportKind::Chapters if chapters > 0 => {
                         crate::model::chapter_file_name(&stem, &story, 0)
                     }
@@ -90,6 +114,8 @@ impl FolioApp {
                     Label::new(
                         RichText::new(match kind {
                             ExportKind::Pdf => format!("Will write: {preview}"),
+                            ExportKind::Docx => format!("Will write: {preview}"),
+                            ExportKind::Epub => format!("Will write: {preview}"),
                             ExportKind::Chapters => {
                                 format!(
                                     "Will write {}: {preview} …",

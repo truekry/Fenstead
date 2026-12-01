@@ -185,15 +185,13 @@ impl FolioApp {
                     } else {
                         pill(ui, &truncate(&model_label, 22), C::green(), C::green_soft());
                     }
-                    if has_chat && !busy {
-                        if ghost(ui, "Clear chat")
-                            .on_hover_text(
-                                "Remove every message from this chapter's conversation and start fresh",
-                            )
-                            .clicked()
-                        {
-                            want_clear = true;
-                        }
+                    if has_chat && !busy && ghost(ui, "Clear chat")
+                        .on_hover_text(
+                            "Remove every message from this chapter's conversation and start fresh",
+                        )
+                        .clicked()
+                    {
+                        want_clear = true;
                     }
                 },
             );

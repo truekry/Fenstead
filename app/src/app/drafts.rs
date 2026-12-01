@@ -698,9 +698,7 @@ impl FolioApp {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut corrections: Vec<(Range<usize>, String)> = Vec::new();
-            for (index, (range, original)) in
-                ranges.into_iter().zip(paragraphs.into_iter()).enumerate()
-            {
+            for (index, (range, original)) in ranges.into_iter().zip(paragraphs).enumerate() {
                 if worker_cancel.load(Ordering::Relaxed) {
                     let _ = tx.send(StreamEvent::Done { truncated: false });
                     return;
@@ -779,7 +777,7 @@ impl FolioApp {
         }
         let old = chapter.body.clone();
         let title = chapter.title.clone();
-        chapter.body = text;
+        chapter.set_body(text);
         self.editor_selection = None;
         self.pending_selection = None;
         self.mark_dirty();

@@ -162,6 +162,7 @@ fn lock(dir: &Path) -> Result<Option<Guard>, String> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(true)
         .open(&path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     match file.try_lock() {

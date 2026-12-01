@@ -106,6 +106,17 @@ impl FolioApp {
                         "Clear conversation",
                         false,
                     ),
+                    Confirm::EmptyTrash { count } => (
+                        "EMPTY BIN",
+                        "Empty the bin?".to_string(),
+                        format!(
+                            "This removes {} from the bin for good. There is no Put back afterwards.",
+                            plural(*count, "item", "items")
+                        ),
+                        "Keep them",
+                        "Empty bin",
+                        true,
+                    ),
                     Confirm::Replace {
                         query,
                         replacement,
@@ -158,12 +169,15 @@ impl FolioApp {
                         )
                     }
                 };
-                let note = if matches!(&confirm, Confirm::Chat { .. }) {
-                    "This cannot be undone. The chapter and its summary stay exactly as they are."
-                } else if danger {
-                    "You can put it back from Deleted until you close Folio."
-                } else {
-                    "The notice right afterwards offers Undo, and every chapter summary asks for a refresh."
+                let note = match &confirm {
+                    Confirm::EmptyTrash { .. } => "This cannot be undone.",
+                    Confirm::Chat { .. } => {
+                        "This cannot be undone. The chapter and its summary stay exactly as they are."
+                    }
+                    _ if danger => "You can put it back from Deleted until you close Folio.",
+                    _ => {
+                        "The notice right afterwards offers Undo, and every chapter summary asks for a refresh."
+                    }
                 };
 
                 // A long title or a long lore description must not push the
@@ -271,9 +285,11 @@ impl FolioApp {
                     query,
                     replacement,
                     match_case,
+                    whole_word,
                     chapter_id,
                     ..
-                } => self.replace_in_book(&query, &replacement, match_case, chapter_id),
+                } => self.replace_in_book(&query, &replacement, match_case, whole_word, chapter_id),
+                Confirm::EmptyTrash { .. } => self.empty_trash_now(),
             }
         } else if cancelled {
             self.confirm = None;

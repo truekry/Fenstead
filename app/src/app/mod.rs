@@ -20,9 +20,10 @@
 
 use crate::ai::{self, Action, StreamEvent};
 use crate::model::{
-    AiSettings, Chapter, ChatMessage, Draft, Library, LoreEntry, PromptSettings, Store, Story,
+    AiSettings, Chapter, ChatMessage, Draft, Library, LoreEntry, PromptSettings, RunFormat, Store,
+    Story,
 };
-use crate::theme::{self, serif_id, C};
+use crate::theme::{self, serif_id, writing_id, C};
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, Color32, CornerRadius, CursorIcon, FontId, Frame,
     Id, Key, Label, Layout, Margin, Modal, PointerButton, Pos2, Response, RichText, ScrollArea,
@@ -466,12 +467,16 @@ enum Confirm {
         query: String,
         replacement: String,
         match_case: bool,
+        whole_word: bool,
         matches: usize,
         chapters: usize,
         story_title: String,
         /// Some when only the open chapter is replaced; empty for the whole book.
         chapter_id: Option<String>,
         chapter_title: String,
+    },
+    EmptyTrash {
+        count: usize,
     },
 }
 
@@ -584,6 +589,8 @@ enum LoreMenu {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ExportKind {
     Pdf,
+    Docx,
+    Epub,
     Chapters,
 }
 
@@ -656,6 +663,7 @@ pub struct FolioApp {
     find_query: String,
     find_replacement: String,
     find_match_case: bool,
+    find_whole_word: bool,
     /// True shows the replacement field and "Replace all"; false is plain find.
     find_replace: bool,
     /// Which match "Find next" last jumped to, if any.
@@ -664,6 +672,8 @@ pub struct FolioApp {
     find_cache: Option<FindCache>,
     pending_selection: Option<(String, Range<usize>)>,
     editor_selection: Option<Range<usize>>,
+    /// B/I/U chosen with only a cursor active; applied to the next typed text.
+    editor_pending_format: Option<RunFormat>,
     /// The prose draft currently being written, if any.
     draft_live: Option<LiveDraft>,
     /// Why the last live draft failed; shown inside its block.

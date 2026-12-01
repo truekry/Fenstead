@@ -83,17 +83,164 @@ impl Doc {
         self.y -= 26.0;
     }
 
-    fn chapter_body(&mut self, body: &str) {
-        for block in paragraphs(body) {
-            let lines = wrap(&block, BODY_SIZE, text_width(), Face::Roman);
+    fn chapter_body(&mut self, body: &str, formats: &[crate::model::FormatRun]) {
+        let chars: Vec<char> = body.chars().collect();
+        for para_range in paragraph_ranges(body) {
+            // Build the word list for this paragraph, choosing the format at
+            // each word's first character.
+            #[derive(Clone)]
+            struct Word {
+                text: String,
+                format: crate::model::RunFormat,
+            }
+            fn face_for(format: crate::model::RunFormat) -> Face {
+                match (format.bold, format.italic) {
+                    (true, true) => Face::BoldItalic,
+                    (true, false) => Face::Bold,
+                    (false, true) => Face::Italic,
+                    _ => Face::Roman,
+                }
+            }
+
+            let para_start = para_range.start;
+            let para_end = para_range.end;
+            let para_chars = &chars[para_start..para_end];
+            let para_text: String = para_chars.iter().collect();
+
+            let has_format = (para_start..para_end).any(|i| {
+                crate::model::run_format_at(formats, i) != crate::model::RunFormat::default()
+            });
+            if !has_format {
+                let lines = wrap(&para_text, BODY_SIZE, text_width(), Face::Roman);
+                if lines.is_empty() {
+                    continue;
+                }
+                self.ensure(BODY_LEADING * 2.0);
+                for line in lines {
+                    self.ensure(BODY_LEADING);
+                    self.text_at(MARGIN_LEFT, self.y, BODY_SIZE, Face::Roman, &line);
+                    self.y -= BODY_LEADING;
+                }
+                self.y -= PARAGRAPH_GAP;
+                continue;
+            }
+
+            let mut items: Vec<Word> = Vec::new();
+            for wr in word_ranges(&para_text) {
+                let body_index = para_start + wr.start;
+                let format = crate::model::run_format_at(formats, body_index);
+                let text: String = para_chars[wr.start..wr.end].iter().collect();
+                items.push(Word { text, format });
+            }
+
+            // Wrap word by word, measuring each word with its own face.
+            let mut lines: Vec<Vec<Word>> = Vec::new();
+            let mut current: Vec<Word> = Vec::new();
+            let mut current_width: f32 = 0.0;
+            let space_w = measure(" ", BODY_SIZE, Face::Roman);
+            let max = text_width();
+
+            for word in items {
+                let face = face_for(word.format);
+                let word_width = measure(&word.text, BODY_SIZE, face);
+                if current.is_empty() {
+                    if word_width > max {
+                        // Break an over-long word by character, like `wrap` does.
+                        let mut chunk = String::new();
+                        let mut chunk_width = 0.0;
+                        for ch in word.text.chars() {
+                            let chw = measure(&ch.to_string(), BODY_SIZE, face);
+                            if chunk_width + chw > max && !chunk.is_empty() {
+                                lines.push(vec![Word {
+                                    text: std::mem::take(&mut chunk),
+                                    format: word.format,
+                                }]);
+                                chunk_width = 0.0;
+                            }
+                            chunk.push(ch);
+                            chunk_width += chw;
+                        }
+                        if !chunk.is_empty() {
+                            current.push(Word {
+                                text: chunk,
+                                format: word.format,
+                            });
+                            current_width = chunk_width;
+                        }
+                    } else {
+                        current.push(word);
+                        current_width = word_width;
+                    }
+                    continue;
+                }
+
+                if current_width + space_w + word_width <= max {
+                    current.push(word);
+                    current_width += space_w + word_width;
+                } else {
+                    lines.push(std::mem::take(&mut current));
+                    let face = face_for(word.format);
+                    let word_width = measure(&word.text, BODY_SIZE, face);
+                    if word_width > max {
+                        let mut chunk = String::new();
+                        let mut chunk_width = 0.0;
+                        for ch in word.text.chars() {
+                            let chw = measure(&ch.to_string(), BODY_SIZE, face);
+                            if chunk_width + chw > max && !chunk.is_empty() {
+                                lines.push(vec![Word {
+                                    text: std::mem::take(&mut chunk),
+                                    format: word.format,
+                                }]);
+                                chunk_width = 0.0;
+                            }
+                            chunk.push(ch);
+                            chunk_width += chw;
+                        }
+                        if !chunk.is_empty() {
+                            current.push(Word {
+                                text: chunk,
+                                format: word.format,
+                            });
+                            current_width = chunk_width;
+                        }
+                    } else {
+                        current.push(word);
+                        current_width = word_width;
+                    }
+                }
+            }
+            if !current.is_empty() {
+                lines.push(current);
+            }
+
             if lines.is_empty() {
                 continue;
             }
             // Keep the first two lines of a paragraph on the same page.
             self.ensure(BODY_LEADING * 2.0);
-            for line in lines {
+            for line in &lines {
                 self.ensure(BODY_LEADING);
-                self.text_at(MARGIN_LEFT, self.y, BODY_SIZE, Face::Roman, &line);
+                let mut x = MARGIN_LEFT;
+                for (i, word) in line.iter().enumerate() {
+                    if i > 0 {
+                        x += measure(" ", BODY_SIZE, Face::Roman);
+                    }
+                    let face = face_for(word.format);
+                    self.text_at(x, self.y, BODY_SIZE, face, &word.text);
+                    if word.format.underline {
+                        let width = measure(&word.text, BODY_SIZE, face);
+                        self.ops.extend_from_slice(
+                            format!(
+                                "0 g 0.7 w {x:.2} {:.2} m {:.2} {:.2} l S\n",
+                                self.y - 2.0,
+                                x + width,
+                                self.y - 2.0
+                            )
+                            .as_bytes(),
+                        );
+                    }
+                    x += measure(&word.text, BODY_SIZE, face);
+                }
                 self.y -= BODY_LEADING;
             }
             self.y -= PARAGRAPH_GAP;
@@ -279,8 +426,8 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
 
     // Object numbers are fixed before anything is written, because a page has
     // to name the link annotations that belong to it.
-    let page_object = |index: usize| 7 + index * 2;
-    let outline_root = 7 + pages.len() * 2;
+    let page_object = |index: usize| 8 + index * 2;
+    let outline_root = 8 + pages.len() * 2;
     let outline_first = outline_root + 1;
     let link_start = outline_first + outline.len();
     let mut link_numbers = Vec::with_capacity(pages.len());
@@ -331,18 +478,24 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
         5,
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>",
     );
+    push_object(
+        &mut out,
+        &mut offsets,
+        6,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>",
+    );
 
     let mut info = b"<< /Producer (Folio) /Creator (Folio) /Title (".to_vec();
     escape_into(&mut info, title);
     info.extend_from_slice(b") >>");
-    push_object(&mut out, &mut offsets, 6, &info);
+    push_object(&mut out, &mut offsets, 7, &info);
 
     for (index, page) in pages.iter().enumerate() {
         let object = page_object(index);
         let stream = object + 1;
         let mut body = format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] \
-             /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> \
+             /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> \
              /Contents {stream} 0 R"
         );
         if !page.links.is_empty() {
@@ -418,7 +571,7 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
     }
     out.extend_from_slice(
         format!(
-            "trailer\n<< /Size {count} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+            "trailer\n<< /Size {count} /Root 1 0 R /Info 7 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
         )
         .as_bytes(),
     );
@@ -449,20 +602,21 @@ pub fn story_pdf(story: &Story) -> Vec<u8> {
         doc.new_page();
         starts.push(doc.pages.len());
         doc.chapter_heading(index + 1, &chapter.title);
-        doc.chapter_body(&chapter.body);
+        doc.chapter_body(&chapter.body, &chapter.formats);
     }
     doc.fill_contents(&slots, &layout, story, &starts);
 
-    let outline: Vec<(String, usize)> = story
-        .chapters
-        .iter()
-        .enumerate()
-        .map(|(index, chapter)| {
-            (
-                format!("{} · {}", index + 1, chapter.title.trim()),
-                starts[index],
-            )
-        })
-        .collect();
+    // The front matter gets its own bookmarks; without them a reader treats
+    // the title and contents pages as the beginning of chapter one.
+    let mut outline: Vec<(String, usize)> = vec![("Title".to_string(), 0)];
+    if !layout.is_empty() {
+        outline.push(("Contents".to_string(), 1));
+    }
+    outline.extend(story.chapters.iter().enumerate().map(|(index, chapter)| {
+        (
+            format!("{} · {}", index + 1, chapter.title.trim()),
+            starts[index],
+        )
+    }));
     doc.finish(&outline)
 }

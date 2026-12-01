@@ -169,6 +169,7 @@ impl FolioApp {
                         .repeat(4),
                     replacement: "the gate that was not a gate ".repeat(4),
                     match_case: false,
+                    whole_word: false,
                     matches: 24,
                     chapters: 12,
                     story_title: format!(
@@ -217,6 +218,21 @@ impl FolioApp {
             .get(active_story)
             .map(|story| story.title.clone())
             .unwrap_or_default();
+        let export_kind = if debug_view == "export-txt" || debug_view == "export-done" {
+            ExportKind::Chapters
+        } else if debug_view == "export-epub" {
+            ExportKind::Epub
+        } else if debug_view == "export-docx" {
+            ExportKind::Docx
+        } else if library.export_epub {
+            ExportKind::Epub
+        } else if library.export_docx {
+            ExportKind::Docx
+        } else if library.export_pdf {
+            ExportKind::Pdf
+        } else {
+            ExportKind::Chapters
+        };
         // One debug view at a time: whichever panel a screenshot asks for.
         let debug_tab = match debug_view.as_str() {
             "lore" => Tab::Lore,
@@ -224,10 +240,9 @@ impl FolioApp {
             "prompts" | "prompt-layout" => Tab::Prompts,
             "summary-popup" | "summary-streaming" => Tab::Summary,
             "find" | "find-replace" | "find-jump" | "replace-confirm" => Tab::Find,
-            "export" | "export-txt" | "export-done" | "export-pdf" | "export-overwrite" => {
-                Tab::Export
-            }
-            "trash" => Tab::Trash,
+            "export" | "export-txt" | "export-done" | "export-pdf" | "export-docx"
+            | "export-epub" | "export-overwrite" => Tab::Export,
+            "trash" | "trash-empty" => Tab::Trash,
             _ => Tab::Ai,
         };
         let trash = store
@@ -302,12 +317,14 @@ impl FolioApp {
                 String::new()
             },
             find_match_case: false,
+            find_whole_word: false,
             find_replace: debug_view == "find-replace" || debug_view == "replace-confirm",
             find_index: None,
             find_focus: false,
             find_cache: None,
             pending_selection: None,
             editor_selection: None,
+            editor_pending_format: None,
             draft_live: None,
             draft_error: None,
             draft_follow: true,
@@ -315,11 +332,7 @@ impl FolioApp {
             draft_reveal: false,
             scroll_chat: false,
             chat_follow: true,
-            export_kind: if debug_view == "export-txt" || debug_view == "export-done" {
-                ExportKind::Chapters
-            } else {
-                ExportKind::Pdf
-            },
+            export_kind,
             export_dir,
             export_name,
             export_names: HashMap::new(),
@@ -371,7 +384,7 @@ impl FolioApp {
             }
         }
         if debug_view == "replace-toast" {
-            app.replace_in_book("door", "gate", false, None);
+            app.replace_in_book("door", "gate", false, false, None);
         }
         if debug_view == "replace-confirm" {
             app.open_tab(Tab::Find);
@@ -393,6 +406,7 @@ impl FolioApp {
                     query,
                     replacement: app.find_replacement.clone(),
                     match_case: false,
+                    whole_word: false,
                     matches,
                     chapters,
                     story_title: story.title.clone(),
@@ -401,8 +415,58 @@ impl FolioApp {
                 });
             }
         }
+        if debug_view == "format" {
+            let pending = if let Some(chapter) = app
+                .library
+                .stories
+                .get_mut(app.active_story)
+                .and_then(|story| story.chapters.get_mut(app.active_chapter))
+            {
+                let body = chapter.body.clone();
+                let mut ranges = Vec::new();
+                let mut cursor = 0usize;
+                for word in body.split_whitespace() {
+                    if ranges.len() == 3 {
+                        break;
+                    }
+                    if let Some(offset) = body[cursor..].find(word) {
+                        let start_byte = cursor + offset;
+                        let start = body[..start_byte].chars().count();
+                        ranges.push(start..start + word.chars().count());
+                        cursor = start_byte + word.len();
+                    }
+                }
+                if ranges.len() == 3 {
+                    chapter.toggle_format(ranges[0].clone(), crate::model::FormatAttr::Bold);
+                    chapter.toggle_format(ranges[1].clone(), crate::model::FormatAttr::Italic);
+                    chapter.toggle_format(ranges[2].clone(), crate::model::FormatAttr::Underline);
+                    Some((chapter.key.clone(), ranges[0].start..ranges[2].end))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            app.pending_selection = pending;
+        }
+        if debug_view == "pending" {
+            if let Some(chapter) = app
+                .library
+                .stories
+                .get_mut(app.active_story)
+                .and_then(|story| story.chapters.get_mut(app.active_chapter))
+            {
+                let cursor = chapter.body.chars().count().min(5);
+                let key = chapter.key.clone();
+                app.pending_selection = Some((key, cursor..cursor));
+                app.editor_pending_format = Some(crate::model::RunFormat {
+                    bold: true,
+                    ..Default::default()
+                });
+            }
+        }
         if debug_view == "replace-undo" {
-            app.replace_in_book("door", "gate", false, None);
+            app.replace_in_book("door", "gate", false, false, None);
             if let Some(Toast {
                 undo: Some(UndoAction::Replace(snapshot)),
                 ..
@@ -412,7 +476,7 @@ impl FolioApp {
                 app.restore_replacement(snapshot);
             }
         }
-        if debug_view == "trash" {
+        if debug_view == "trash" || debug_view == "trash-empty" {
             let story_id = app.story_id();
             if let Some(chapter_id) = app
                 .library
@@ -429,6 +493,11 @@ impl FolioApp {
                 .map(|entry| entry.key.clone())
             {
                 app.delete_lore_now(story_id, entry_id);
+            }
+            if debug_view == "trash-empty" {
+                app.confirm = Some(Confirm::EmptyTrash {
+                    count: app.trash.len(),
+                });
             }
         }
         if debug_view == "lore-editor" {
@@ -480,8 +549,10 @@ impl FolioApp {
                     let (tx, rx) = mpsc::channel::<StreamEvent>();
                     // Keep the sender alive: no Done is ever sent.
                     std::mem::forget(tx);
-                    let mut stream = StreamFold::default();
-                    stream.text = "Since Mira has never seen the house empty before, I would suggest she asks Wren first. Wren is the one who knows the town's rules, and the question puts him in a position where he has to choose between explaining and deflecting.".to_string();
+                    let stream = StreamFold {
+                        text: "Since Mira has never seen the house empty before, I would suggest she asks Wren first. Wren is the one who knows the town's rules, and the question puts him in a position where he has to choose between explaining and deflecting.".to_string(),
+                        ..Default::default()
+                    };
                     app.job = Some(Job {
                         kind: JobKind::Action(Action::Brainstorm),
                         story_id,
@@ -507,8 +578,10 @@ impl FolioApp {
                     let (tx, rx) = mpsc::channel::<StreamEvent>();
                     // Keep the sender alive: no Done is ever sent.
                     std::mem::forget(tx);
-                    let mut stream = StreamFold::default();
-                    stream.progress = Some((3.min(total), total));
+                    let stream = StreamFold {
+                        progress: Some((3.min(total), total)),
+                        ..Default::default()
+                    };
                     app.job = Some(Job {
                         kind: JobKind::Proofread { base_hash },
                         story_id,
@@ -536,11 +609,13 @@ impl FolioApp {
                         .unwrap_or(source.len());
                     let blocks = vec![0..mid, mid..source.len()];
                     let asked_title = chapter.title.clone();
-                    let mut stream = StreamFold::default();
-                    stream.text = "Mira finds her mother's house sealed with a wall of warm \
+                    let stream = StreamFold {
+                        text: "Mira finds her mother's house sealed with a wall of warm \
 stones, and a boy at the gate hands her a key that is too large for any door. The key \
 opens the garden gate instead."
-                        .to_string();
+                            .to_string(),
+                        ..Default::default()
+                    };
                     let (tx, rx) = mpsc::channel::<StreamEvent>();
                     // Keep the sender alive: no Done is ever sent.
                     std::mem::forget(tx);
@@ -757,6 +832,44 @@ opens the garden gate instead."
                         format!(
                             "Wrote {} to {}",
                             plural(story.chapters.len(), "chapter file", "chapter files"),
+                            dir.display()
+                        ),
+                    ));
+                    app.export_written = Some(dir);
+                }
+            }
+        }
+        if debug_view == "export-docx" {
+            let dir = std::env::temp_dir().join("folio-export-shot");
+            if let Some(story) = app.library.stories.get(app.active_story).cloned() {
+                app.export_kind = ExportKind::Docx;
+                let name = app.export_file_stem();
+                if let Ok(path) = crate::model::export_docx(&story, &name, &dir) {
+                    app.export_dir = dir.display().to_string();
+                    app.export_status = Some((
+                        true,
+                        format!(
+                            "Wrote {} to {}",
+                            path.file_name().unwrap_or_default().to_string_lossy(),
+                            dir.display()
+                        ),
+                    ));
+                    app.export_written = Some(dir);
+                }
+            }
+        }
+        if debug_view == "export-epub" {
+            let dir = std::env::temp_dir().join("folio-export-shot");
+            if let Some(story) = app.library.stories.get(app.active_story).cloned() {
+                app.export_kind = ExportKind::Epub;
+                let name = app.export_file_stem();
+                if let Ok(path) = crate::model::export_epub(&story, &name, &dir) {
+                    app.export_dir = dir.display().to_string();
+                    app.export_status = Some((
+                        true,
+                        format!(
+                            "Wrote {} to {}",
+                            path.file_name().unwrap_or_default().to_string_lossy(),
                             dir.display()
                         ),
                     ));
@@ -1029,6 +1142,7 @@ carrying the smell of cold iron, and the house settled around her as if it had b
         self.close_tab(Tab::Summary);
         self.clear_assistant();
         self.editor_selection = None;
+        self.editor_pending_format = None;
         self.find_index = None;
         self.ai_input.clear();
         // The new chapter brings its own conversation; show the newest turns.
@@ -1048,6 +1162,7 @@ carrying the smell of cold iron, and the house settled around her as if it had b
         self.close_tab(Tab::Summary);
         self.clear_assistant();
         self.editor_selection = None;
+        self.editor_pending_format = None;
         self.find_index = None;
         self.scroll_chat = true;
         self.chat_follow = true;
@@ -1077,6 +1192,15 @@ carrying the smell of cold iron, and the house settled around her as if it had b
         }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
             self.open_find();
+        }
+        if self.confirm.is_none() {
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::H)) {
+                self.open_find_replace();
+            }
+            if ctx.input(|i| !i.modifiers.command && i.key_pressed(Key::F3)) {
+                let backward = ctx.input(|i| i.modifiers.shift);
+                self.step_find(!backward);
+            }
         }
         if ctx.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::N)) {
             self.new_story_open = true;

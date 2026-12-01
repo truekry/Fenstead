@@ -44,7 +44,7 @@ impl FolioApp {
                         let context = item.context();
                         let story_gone = item
                             .story_id()
-                            .map(|story_id| self.library.story(&story_id).is_none())
+                            .map(|story_id| self.library.story(story_id).is_none())
                             .unwrap_or(false);
                         let seconds =
                             crate::model::now_millis().saturating_sub(item.deleted_at()) / 1000;
@@ -113,6 +113,7 @@ impl FolioApp {
                 });
         }
         ui.add_space(8.0);
+        let mut empty_bin = false;
         ui.horizontal(|ui| {
             if primary(ui, "Done").clicked() {
                 close = true;
@@ -125,7 +126,31 @@ impl FolioApp {
                 .size(9.5)
                 .color(C::muted()),
             );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let button = Button::new(RichText::new("Empty bin").size(10.5).strong().color(
+                    if self.trash.is_empty() {
+                        C::muted()
+                    } else {
+                        C::red_deep()
+                    },
+                ))
+                .fill(C::soft())
+                .stroke(Stroke::new(1.0_f32, C::line()))
+                .corner_radius(theme::radius(7));
+                if ui
+                    .add_enabled(!self.trash.is_empty(), button)
+                    .on_hover_text("Delete every item in the bin for good")
+                    .clicked()
+                {
+                    empty_bin = true;
+                }
+            });
         });
+        if empty_bin {
+            self.confirm = Some(Confirm::EmptyTrash {
+                count: self.trash.len(),
+            });
+        }
         if close {
             self.right_open = false;
         }

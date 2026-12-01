@@ -115,7 +115,8 @@ pub(crate) fn apply_draft(draft: &Draft, body: &str) -> Result<String, String> {
 /// the note that produced it retire. A deleted or failed draft leaves it for
 /// the next try.
 pub(crate) fn accept_into(chapter: &mut Chapter, draft: &Draft) -> Result<(), String> {
-    chapter.body = apply_draft(draft, &chapter.body)?;
+    let body = apply_draft(draft, &chapter.body)?;
+    chapter.set_body(body);
     // Only a continuation uses up the steering note. A rewrite or an
     // elaboration leaves the author's note for the next stretch of prose.
     if draft.action == "continue" {
@@ -281,6 +282,25 @@ pub(crate) fn apply_corrections(body: &str, corrections: &[(Range<usize>, String
     chars.into_iter().collect()
 }
 
+/// What the status line says about the open chapter: words, characters and
+/// paragraphs, counted from the text the author sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextStats {
+    pub words: usize,
+    pub chars: usize,
+    pub chars_no_spaces: usize,
+    pub paragraphs: usize,
+}
+
+pub(crate) fn text_stats(text: &str) -> TextStats {
+    TextStats {
+        words: text.split_whitespace().count(),
+        chars: text.chars().count(),
+        chars_no_spaces: text.chars().filter(|ch| !ch.is_whitespace()).count(),
+        paragraphs: paragraph_ranges(text).len(),
+    }
+}
+
 /// A blank field sends nothing.
 pub(crate) fn brainstorm_send_text(input: &str) -> Option<String> {
     let text = input.trim();
@@ -288,5 +308,246 @@ pub(crate) fn brainstorm_send_text(input: &str) -> Option<String> {
         None
     } else {
         Some(text.to_string())
+    }
+}
+
+fn list_edits(body: &str, selection: &Range<usize>, numbered: bool) -> Vec<(Range<usize>, String)> {
+    let paragraphs = paragraph_ranges(body);
+    let chars: Vec<char> = body.chars().collect();
+
+    // Affected paragraphs.
+    let affected: Vec<Range<usize>> = if selection.start == selection.end {
+        // empty selection -> paragraph containing cursor
+        paragraphs
+            .into_iter()
+            .filter(|p| p.start <= selection.start && selection.start <= p.end)
+            .collect()
+    } else {
+        paragraphs
+            .into_iter()
+            .filter(|p| p.start < selection.end && p.end > selection.start)
+            .collect()
+    };
+
+    if affected.is_empty() {
+        return Vec::new();
+    }
+
+    // Strip any bullet/number prefix from a paragraph's text.
+    fn strip_prefix(text: &str) -> &str {
+        if let Some(rest) = text.strip_prefix("• ") {
+            return rest;
+        }
+        let c: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        while i < c.len() && c[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i > 0 && i + 1 < c.len() && c[i] == '.' && c[i + 1] == ' ' {
+            let byte = text
+                .char_indices()
+                .nth(i + 2)
+                .map(|(b, _)| b)
+                .unwrap_or(text.len());
+            return &text[byte..];
+        }
+        text
+    }
+
+    fn is_numbered(text: &str) -> bool {
+        let c: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        while i < c.len() && c[i].is_ascii_digit() {
+            i += 1;
+        }
+        i > 0 && i + 1 < c.len() && c[i] == '.' && c[i + 1] == ' '
+    }
+
+    // Determine whether every affected paragraph already has the requested style.
+    let all_requested = affected.iter().all(|r| {
+        let text: String = chars[r.start..r.end].iter().collect();
+        if numbered {
+            is_numbered(&text)
+        } else {
+            text.starts_with("• ")
+        }
+    });
+
+    let stripped: Vec<String> = affected
+        .iter()
+        .map(|r| {
+            let text: String = chars[r.start..r.end].iter().collect();
+            strip_prefix(&text).to_string()
+        })
+        .collect();
+
+    let mut transformed: Vec<String> = Vec::new();
+    if all_requested {
+        for t in stripped {
+            transformed.push(t);
+        }
+    } else if numbered {
+        for (i, t) in stripped.iter().enumerate() {
+            transformed.push(format!("{}. {}", i + 1, t));
+        }
+    } else {
+        for t in stripped {
+            transformed.push(format!("• {}", t));
+        }
+    }
+
+    affected.into_iter().zip(transformed).collect()
+}
+
+pub(crate) fn toggle_list_prefixes(
+    body: &str,
+    selection: &Range<usize>,
+    numbered: bool,
+) -> (String, Range<usize>) {
+    let edits = list_edits(body, selection, numbered);
+    if edits.is_empty() {
+        return (body.to_string(), selection.clone());
+    }
+    let chars: Vec<char> = body.chars().collect();
+    let mut result: Vec<char> = Vec::new();
+    let mut cursor = 0usize;
+    let mut range_start = 0usize;
+    let mut range_end = 0usize;
+    for (idx, (range, new_text)) in edits.iter().enumerate() {
+        if idx == 0 {
+            result.extend_from_slice(&chars[0..range.start]);
+            range_start = result.len();
+        } else {
+            result.extend_from_slice(&chars[cursor..range.start]);
+        }
+        result.extend(new_text.chars());
+        range_end = result.len();
+        cursor = range.end;
+    }
+    result.extend_from_slice(&chars[cursor..]);
+    (result.into_iter().collect(), range_start..range_end)
+}
+
+pub(crate) fn toggle_list_prefixes_with_formats(
+    body: &str,
+    formats: &mut Vec<crate::model::FormatRun>,
+    selection: &Range<usize>,
+    numbered: bool,
+) -> (String, Range<usize>) {
+    let edits = list_edits(body, selection, numbered);
+    if edits.is_empty() {
+        return (body.to_string(), selection.clone());
+    }
+    let mut current = body.to_string();
+    for (range, new_text) in edits.iter().rev() {
+        let before = current.clone();
+        let after = replace_char_range(&current, range, new_text);
+        crate::model::adjust_formats(formats, &before, &after);
+        current = after;
+    }
+    let (_, range) = toggle_list_prefixes(body, selection, numbered);
+    (current, range)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stats_count_words_characters_and_paragraphs() {
+        let stats = text_stats("Mira walked.\n\nThe bell rang once.");
+        assert_eq!(stats.words, 6);
+        assert_eq!(stats.paragraphs, 2);
+        assert_eq!(stats.chars, 33);
+        assert_eq!(stats.chars_no_spaces, 27);
+
+        let unicode = text_stats("Grüße — 世界");
+        assert_eq!(unicode.words, 3);
+        assert_eq!(unicode.chars, 10);
+        assert_eq!(unicode.chars_no_spaces, 8);
+    }
+
+    #[test]
+    fn empty_text_has_no_words_or_paragraphs() {
+        let stats = text_stats("  \n\n ");
+        assert_eq!(stats.words, 0);
+        assert_eq!(stats.paragraphs, 0);
+        assert_eq!(stats.chars, 5);
+        assert_eq!(stats.chars_no_spaces, 0);
+    }
+
+    #[test]
+    fn bullet_toggle_on_and_off() {
+        let body = "First paragraph.\n\nSecond paragraph.";
+        let (on, _) = toggle_list_prefixes(body, &(0..body.chars().count()), false);
+        assert_eq!(on, "• First paragraph.\n\n• Second paragraph.");
+        let (off, _) = toggle_list_prefixes(&on, &(0..on.chars().count()), false);
+        assert_eq!(off, body);
+    }
+
+    #[test]
+    fn numbered_toggle_on_and_off() {
+        let body = "First paragraph.\n\nSecond paragraph.";
+        let (on, _) = toggle_list_prefixes(body, &(0..body.chars().count()), true);
+        assert_eq!(on, "1. First paragraph.\n\n2. Second paragraph.");
+        let (off, _) = toggle_list_prefixes(&on, &(0..on.chars().count()), true);
+        assert_eq!(off, body);
+    }
+
+    #[test]
+    fn mixed_selection_unifies_prefixes() {
+        let body = "• Bullet.\n\nPlain paragraph.";
+        let (out, _) = toggle_list_prefixes(body, &(0..body.chars().count()), false);
+        assert_eq!(out, "• Bullet.\n\n• Plain paragraph.");
+    }
+
+    #[test]
+    fn selection_inside_one_paragraph() {
+        let body = "First paragraph.\n\nSecond paragraph.";
+        let (out, range) = toggle_list_prefixes(body, &(0..5), false);
+        assert_eq!(out, "• First paragraph.\n\nSecond paragraph.");
+        assert_eq!(range, 0.."• First paragraph.".chars().count());
+    }
+
+    #[test]
+    fn bulleted_list_keeps_bold_inside_the_paragraph() {
+        let body = "Hello world";
+        let mut formats = vec![crate::model::FormatRun {
+            start: 6,
+            end: 11,
+            format: crate::model::RunFormat {
+                bold: true,
+                ..Default::default()
+            },
+        }];
+        let (new_body, _) = toggle_list_prefixes_with_formats(
+            body,
+            &mut formats,
+            &(0..body.chars().count()),
+            false,
+        );
+        assert_eq!(new_body, "• Hello world");
+        assert!(formats
+            .iter()
+            .any(|r| r.start == 8 && r.end == 13 && r.format.bold));
+    }
+
+    #[test]
+    fn numbered_list_keeps_formatting_across_two_paragraphs() {
+        let body = "First.\n\nSecond bold.";
+        let mut formats = vec![crate::model::FormatRun {
+            start: 15,
+            end: 19,
+            format: crate::model::RunFormat {
+                bold: true,
+                ..Default::default()
+            },
+        }];
+        let (new_body, _) =
+            toggle_list_prefixes_with_formats(body, &mut formats, &(0..body.chars().count()), true);
+        assert_eq!(new_body, "1. First.\n\n2. Second bold.");
+        assert!(formats
+            .iter()
+            .any(|r| r.start == 21 && r.end == 25 && r.format.bold));
     }
 }

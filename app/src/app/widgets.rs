@@ -734,13 +734,13 @@ pub(crate) fn draft_block(
                     } else {
                         "Nothing came back."
                     })
-                    .font(serif_id(font_size))
+                    .font(writing_id(font_size))
                     .color(C::muted()),
                 );
             } else {
                 ui.label(
                     RichText::new(&draft.text)
-                        .font(serif_id(font_size))
+                        .font(writing_id(font_size))
                         .color(C::ink()),
                 );
             }
@@ -763,10 +763,11 @@ pub(crate) fn draft_block(
                         action = DraftAction::Stop;
                     }
                 } else {
-                    if error.is_none() && !draft.text.trim().is_empty() {
-                        if primary(ui, "Accept").clicked() {
-                            action = DraftAction::Accept;
-                        }
+                    if error.is_none()
+                        && !draft.text.trim().is_empty()
+                        && primary(ui, "Accept").clicked()
+                    {
+                        action = DraftAction::Accept;
                     }
                     if ghost(ui, "Delete").clicked() {
                         action = DraftAction::Delete;

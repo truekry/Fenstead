@@ -22,6 +22,12 @@ pub struct Library {
     /// True for one PDF of the whole story, false for one text file per chapter.
     #[serde(default = "yes")]
     pub export_pdf: bool,
+    /// True for one Word document of the whole story.
+    #[serde(default)]
+    pub export_docx: bool,
+    /// True for one EPUB book of the whole story.
+    #[serde(default)]
+    pub export_epub: bool,
     /// The look last chosen in the settings. Older files have none and open in
     /// Paper, the look 0.1.1 shipped.
     #[serde(default)]
@@ -39,6 +45,8 @@ impl Library {
             writing_size: DEFAULT_WRITING_SIZE,
             export_dir: String::new(),
             export_pdf: true,
+            export_docx: false,
+            export_epub: false,
             look: crate::theme::Look::Paper,
         }
     }
@@ -52,6 +60,8 @@ impl Library {
             writing_size: DEFAULT_WRITING_SIZE,
             export_dir: String::new(),
             export_pdf: true,
+            export_docx: false,
+            export_epub: false,
             look: crate::theme::Look::Paper,
         };
         ensure_library_keys(&mut library);

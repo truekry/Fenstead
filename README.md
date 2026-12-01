@@ -1,6 +1,6 @@
 # Folio – Story Studio
 
-![Version](https://img.shields.io/badge/version-0.2.4-blue)
+![Version](https://img.shields.io/badge/version-0.3.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
@@ -28,84 +28,60 @@ The app needs no account and no cloud. It talks to any OpenAI-compatible API –
 a local model on your home network as well as a remote service. With no
 endpoint configured, a demo writer steps in so you can try everything.
 
-**Status:** version 0.2.4 – an early but usable release. The library and all
+**Status:** version 0.3.0 – an early but usable release. The library and all
 features are in place, and changes are saved automatically.
 
-## What is new in 0.2.4
+## What is new in 0.3.0
 
-0.2.4 is a maintenance release from a code audit. It fixes data loss, removes a
-way for a stray setting to overwrite the API key, and trims the release build.
+0.3.0 is the first public release since 0.2.4 and gathers the rounds 0.2.5–0.2.9.
+It adds two export formats and the editing tools the chapter was missing.
 
-- **Books are safer on save.** A book file that cannot be read once is now kept
-  as a backup instead of being deleted by the next save. Files you place in the
-  `stories` folder yourself are left alone.
-- **The bin survives a restart.** Deleted stories, chapters and lore entries stay
-  in `trash.json` until you put them back. Closing Folio no longer makes a
-  confirmed delete permanent.
-- **Undo is harder to lose.** A later notice no longer erases the Undo for a
-  book-wide replace or a proofreading pass.
-- **A stray `FOLIO_VIEW` cannot touch your settings.** Debug screenshot views are
-  read only in a debug build; release builds ignore the variable entirely.
-- **A leaner executable.** The debug screenshot harness and its sample data are
-  no longer present in the shipped binary.
-- **Smaller fixes.** Find reuses one search index instead of rebuilding it every
-  frame, and titles such as `CON` or `LPT9` no longer break text or PDF export.
-
-Read as a whole: fewer ways for your writing or your settings to be lost.
+- **Word and EPUB export.** Beside the PDF, Folio writes one `.docx` with a
+  title page, a contents page and every chapter as Heading 1, or one `.epub`
+  with a title page, a contents page and one chapter per XHTML file. The
+  contents is written during export, so it opens filled in; page numbers stay
+  with Word, OpenOffice or the reader.
+- **Find and replace across the book.** Search a chapter or the whole book,
+  replace step by step or everywhere, with word counts and a right-click menu.
+- **Formatting in the chapter.** Bold, italic, underline and list markers, kept
+  through editing and carried into the PDF and Word export.
+- **A font choice that applies to the book**, in every look.
 
 ## Features
 
 - **Drafts you control.** Continue writes into a coloured draft below the
   chapter; only **Accept** changes the manuscript. **Delete**, **Retry** and
   **Stop** sit right beside it.
-- **Steering bar.** Tell the partner where the next passage should go — a
-  storm, a confession, a quieter scene. Leave it empty and the model decides.
-- **Prompt blocks you can thin out.** Two layouts, both with the same gestures:
-  **Writing** shapes Continue, **Chat** shapes the assistant. A double-click
-  switches a block off and it is no longer sent; the task block always stays on.
-  Rewrite and Elaborate ignore the layouts and get their own fixed context.
-- **Rewrite and Elaborate.** Select a passage, right-click, and only that
-  passage is replaced. The model sees the passage and one paragraph on each
-  side — never the whole chapter — and Folio refuses the draft if the text moved
-  meanwhile.
+- **Steering and selective rewrites.** Tell the partner where the next passage
+  should go — a storm, a confession, a quieter scene — or leave it empty and let
+  the model decide. Select a passage and Rewrite or Elaborate replaces only
+  those lines, with one paragraph of context on each side.
 - **An assistant that reads this chapter.** A separate chat per chapter can
   discuss the page, propose a new summary, extract lore facts, or invent a new
   character, place or item on request. Every action waits for
   Accept/Deny/Retry; invented entries are marked **invented** in the lorebook.
-  The newest message carries a small bin: one click removes exactly that entry,
-  so the chat can be rolled back line by line.
 - **A lorebook that keeps the story straight.** Categories, aliases, trigger
   words and pinning. Mentioned or pinned entries travel with every request, so
   the AI stops contradicting the book.
-- **Chapter summaries.** Every chapter gets its own summary. A long chapter is
-  split into blocks of about 1,200 words, each block is summarised on its own,
-  and the blocks are merged into one text afterwards. Separate word targets
-  apply to the block and to the merged summary. Stopping a run keeps the
-  finished blocks as a partial summary.
-- **The whole story stays in context.** Those summaries are the AI's memory:
-  the most recent ones are sent in full, while everything older is condensed
-  into one “story so far” recap. Every request carries the recap, the recent
-  summaries and the open chapter. Under **Settings → “Chapter summaries in the
-  AI context” → “recent summaries sent in full”** you choose how many of the
-  latest chapter summaries are sent in full before the rest is condensed.
+- **Memory of the whole book.** Every chapter gets its own summary. The most
+  recent ones are sent in full, the older ones condense into a “story so far”
+  recap, and every request carries the recap, the recent summaries and the open
+  chapter. Long chapters are summarised block by block, and a stopped run keeps
+  the blocks it finished.
 - **Proofreading that respects the page.** Spelling and grammar are checked
   paragraph by paragraph; only exact corrections are applied. A model that
   returns advice or a rewrite leaves the paragraph untouched.
-- **Export.** One PDF for the whole book, with a contents page and bookmarks,
-  or one plain-text file per chapter.
+- **Export.** One PDF for the whole book with a contents page and bookmarks,
+  one Word document (`.docx`), one EPUB book (`.epub`), or one text file per
+  chapter. The contents is written during export as one line per chapter; page
+  numbers are left to Word, OpenOffice or the reader, because pagination happens
+  there.
 - **Any OpenAI-compatible endpoint.** Local or remote. The lamp in the top bar
   shows whether it answers, which model it serves and its context window. With
   no endpoint, a demo writer keeps the app usable.
-- **A layout that fits the work.** One right side panel with eight views,
-  two prompt layouts you can arrange and thin out, and three looks: White,
-  Paper and Corpo.
-- **A key that stays on this machine.** The API key is sealed in `config.json`,
-  bound to this computer, your account and a pepper file next to the config.
-  Everything else in the file stays readable and editable.
-- **One window per library.** A second start does not open another window: it
-  brings the running one forward, even out of the taskbar. Two windows writing
-  the same books would overwrite each other. The guard belongs to the data
-  folder, so a separate test folder can still run beside it.
+- **Quiet by design.** No account and no cloud. The API key is sealed to this
+  machine, and one window per library keeps two copies from writing over each
+  other.
 
 ## Download
 
@@ -155,10 +131,11 @@ cd app
 cargo test
 ```
 
-264 tests pass on any machine. Fourteen more are integration tests that need a
-real OpenAI-compatible endpoint or a local test setup; they are marked
-`#[ignore]` so the normal run stays offline and fast. Point them at your own
-endpoint and include the ignored tests:
+339 tests in total: 325 pass on any machine, 14 are ignored and run against a
+real OpenAI-compatible endpoint via `FOLIO_LAN_URL`, and 0 fail. The ignored
+tests are integration tests that need a real OpenAI-compatible endpoint or a
+local test setup; they are marked `#[ignore]` so the normal run stays offline
+and fast. Point them at your own endpoint and include the ignored tests:
 
 ```bash
 FOLIO_LAN_URL=http://localhost:1234/v1 cargo test -- --include-ignored --test-threads=1

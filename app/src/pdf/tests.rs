@@ -13,12 +13,39 @@ fn page_count(bytes: &[u8]) -> usize {
 }
 
 /// The drawing commands of one page's content stream.
-fn object_stream<'a>(text: &'a str, object: usize) -> &'a str {
+fn object_stream(text: &str, object: usize) -> &str {
     let marker = format!("\n{object} 0 obj\n");
     let start = text.find(&marker).expect("object exists") + marker.len();
     let open = text[start..].find("stream\n").expect("stream") + start + 7;
     let close = text[open..].find("endstream").expect("end of stream") + open;
     &text[open..close]
+}
+
+/// Every bookmark in document order: its label and the page object it jumps to.
+fn outline_entries(text: &str) -> Vec<(String, usize)> {
+    let mut entries = Vec::new();
+    let mut cursor = text.find("/Type /Outlines").expect("outline root");
+    while let Some(at) = text[cursor..].find("/Title (") {
+        let at = at + cursor;
+        let end = text[at..]
+            .find(") /Parent")
+            .map(|offset| offset + at)
+            .expect("title end");
+        let label = text[at + 8..end].to_string();
+        let dest_at = text[end..]
+            .find("/Dest [")
+            .map(|offset| offset + end)
+            .expect("a destination");
+        let page_object: usize = text[dest_at + 7..]
+            .split_whitespace()
+            .next()
+            .expect("page object")
+            .parse()
+            .expect("a number");
+        entries.push((label, page_object));
+        cursor = dest_at;
+    }
+    entries
 }
 
 #[test]
@@ -28,25 +55,24 @@ fn bookmarks_jump_to_the_page_a_chapter_starts_on() {
     assert!(text.contains("/Type /Outlines"));
     assert!(text.contains("/PageMode /UseOutlines"));
 
-    let mut cursor = text.find("/Type /Outlines").expect("outline root");
-    let root_end = text[cursor..]
+    let root_at = text.find("/Type /Outlines").expect("outline root");
+    let root_end = text[root_at..]
         .find(">>")
-        .map(|offset| offset + cursor)
+        .map(|offset| offset + root_at)
         .expect("root end");
     assert!(
-        text[cursor..root_end].contains(&format!("/Count {} ", story.chapters.len())),
-        "the outline should count every chapter"
+        text[root_at..root_end].contains(&format!("/Count {} ", story.chapters.len() + 2)),
+        "the outline should count the front matter and every chapter"
     );
+
+    let entries = outline_entries(&text);
+    assert_eq!(entries.len(), story.chapters.len() + 2);
+    assert_eq!(entries[0].0, "Title");
+    assert_eq!(entries[0].1, 8, "the title page is the first page");
+    assert_eq!(entries[1].0, "Contents");
+    assert_eq!(entries[1].1, 10, "the contents page comes second");
     for (index, chapter) in story.chapters.iter().enumerate() {
-        let at = text[cursor..]
-            .find("/Title (")
-            .map(|offset| offset + cursor)
-            .expect("a bookmark title");
-        let end = text[at..]
-            .find(") /Parent")
-            .map(|offset| offset + at)
-            .expect("title end");
-        let label = &text[at + 8..end];
+        let (label, page_object) = &entries[index + 2];
         assert!(
             label.starts_with(&format!("{} ", index + 1)),
             "bookmark {index} has the wrong number: {label:?}"
@@ -55,21 +81,12 @@ fn bookmarks_jump_to_the_page_a_chapter_starts_on() {
             label.contains(chapter.title.as_str()),
             "no title in {label:?}"
         );
-        let after = &text[end..];
-        let dest_at = after.find("/Dest [").expect("a destination");
-        let page_object: usize = after[dest_at + 7..]
-            .split_whitespace()
-            .next()
-            .expect("page object")
-            .parse()
-            .expect("a number");
         let stream = object_stream(&text, page_object + 1);
         assert!(
             stream.contains(&format!("CHAPTER {}", index + 1)),
             "bookmark {} lands on the wrong page",
             index + 1
         );
-        cursor = end;
     }
 }
 
@@ -92,7 +109,7 @@ fn the_contents_page_lists_every_chapter_and_is_clickable() {
     }
     assert_eq!(text.matches("/Subtype /Link").count(), story.chapters.len());
     // The contents page comes right after the title page.
-    let contents = object_stream(&text, 7 + 2 + 1);
+    let contents = object_stream(&text, 8 + 2 + 1);
     assert!(contents.contains("(Contents)"));
 }
 
@@ -116,7 +133,7 @@ fn many_chapters_run_the_contents_over_more_than_one_page() {
     let bytes = story_pdf(&story);
     let text = String::from_utf8_lossy(&bytes).into_owned();
     assert_eq!(text.matches("/Subtype /Link").count(), story.chapters.len());
-    assert_eq!(text.matches("(Contents)").count(), 1);
+    assert_eq!(text.matches("(Contents) Tj").count(), 1);
     assert!(page_count(&bytes) > story.chapters.len());
 }
 
@@ -133,7 +150,7 @@ fn a_pdf_has_a_catalogue_the_right_pages_and_an_end() {
     // A title page, then every chapter on a fresh page (some run over).
     let pages = page_count(&bytes);
     assert!(
-        pages >= story.chapters.len() + 1,
+        pages > story.chapters.len(),
         "only {pages} pages for {} chapters",
         story.chapters.len()
     );
@@ -148,7 +165,6 @@ fn a_pdf_has_a_catalogue_the_right_pages_and_an_end() {
     // The cross-reference table has to point at the table itself.
     let start = text.find("startxref").expect("startxref");
     let number: usize = text[start + 9..]
-        .trim_start()
         .split_whitespace()
         .next()
         .expect("offset")
@@ -216,4 +232,61 @@ fn a_word_wider_than_the_line_is_broken() {
 fn paragraphs_keep_blank_line_breaks_only() {
     let blocks = paragraphs("First line\nstill first.\n\nSecond block.");
     assert_eq!(blocks, vec!["First line still first.", "Second block."]);
+}
+
+#[test]
+fn a_bold_word_renders_f2() {
+    let mut story = sample();
+    story.chapters.truncate(1);
+    story.chapters[0].body = "Hello bold world.".to_string();
+    story.chapters[0].formats = vec![crate::model::FormatRun {
+        start: 6,
+        end: 10,
+        format: crate::model::RunFormat {
+            bold: true,
+            ..Default::default()
+        },
+    }];
+    let text = String::from_utf8_lossy(&story_pdf(&story)).into_owned();
+    assert!(text.contains("/F2"));
+    assert!(text.contains("bold"));
+}
+
+#[test]
+fn an_italic_word_renders_f3() {
+    let mut story = sample();
+    story.chapters.truncate(1);
+    story.chapters[0].body = "Hello italic world.".to_string();
+    story.chapters[0].formats = vec![crate::model::FormatRun {
+        start: 6,
+        end: 12,
+        format: crate::model::RunFormat {
+            italic: true,
+            ..Default::default()
+        },
+    }];
+    let text = String::from_utf8_lossy(&story_pdf(&story)).into_owned();
+    assert!(text.contains("/F3"));
+    assert!(text.contains("italic"));
+}
+
+#[test]
+fn an_underlined_word_renders_an_underline_line() {
+    let mut story = sample();
+    story.chapters.truncate(1);
+    story.chapters[0].body = "Hello under world.".to_string();
+    story.chapters[0].formats = vec![crate::model::FormatRun {
+        start: 6,
+        end: 11,
+        format: crate::model::RunFormat {
+            underline: true,
+            ..Default::default()
+        },
+    }];
+    let bytes = story_pdf(&story);
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(text.contains(" m "));
+    assert!(text.contains(" l S"));
+    assert!(bytes.starts_with(b"%PDF-1.4\n"));
+    assert!(text.ends_with("%%EOF\n"));
 }

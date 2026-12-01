@@ -35,6 +35,7 @@ pub(crate) enum Face {
     Roman,
     Bold,
     Italic,
+    BoldItalic,
 }
 
 impl Face {
@@ -43,16 +44,16 @@ impl Face {
             Face::Roman => "F1",
             Face::Bold => "F2",
             Face::Italic => "F3",
+            Face::BoldItalic => "F4",
         }
     }
 
     /// Helvetica-Bold is a little wider than the regular face; a small factor
     /// keeps headings from reaching past the right margin.
     fn width_scale(self) -> f32 {
-        if self == Face::Bold {
-            1.05
-        } else {
-            1.0
+        match self {
+            Face::Bold | Face::BoldItalic => 1.05,
+            _ => 1.0,
         }
     }
 }

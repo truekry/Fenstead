@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod docx;
+mod epub;
 mod files;
 mod instance;
 mod key;
@@ -29,7 +31,10 @@ mod secrets;
 mod settings;
 mod store;
 mod story;
+mod zip;
 
+pub(crate) use docx::*;
+pub(crate) use epub::*;
 pub(crate) use files::*;
 pub(crate) use instance::*;
 pub(crate) use key::*;
@@ -39,6 +44,7 @@ pub(crate) use sample::*;
 pub(crate) use settings::*;
 pub(crate) use store::*;
 pub(crate) use story::*;
+pub(crate) use zip::*;
 
 #[cfg(test)]
 mod instance_tests;

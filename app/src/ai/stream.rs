@@ -27,7 +27,7 @@ pub(crate) struct SseLines {
 
 impl SseLines {
     pub(crate) fn push(&mut self, line: &str) -> Vec<SseFrame> {
-        let line = line.trim_end_matches(|c| c == '\r' || c == '\n');
+        let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
             return self.take();
         }
@@ -143,6 +143,30 @@ pub(crate) fn apply_sse_frames(
     Ok(())
 }
 
+/// The JSON body of a chat request. A local reasoning model otherwise spends
+/// the whole token budget in its hidden `<|channel>thought` stream, and Folio
+/// receives only `reasoning_content` (which it does not show) with an empty
+/// final `content`. Asking the chat template for no thinking gives the prose
+/// directly. Cloud endpoints are not sent the unknown field.
+pub(crate) fn chat_body(
+    settings: &AiSettings,
+    messages: &[Value],
+    max_tokens: u32,
+    stream: bool,
+) -> Value {
+    let mut body = json!({
+        "model": settings.model,
+        "messages": messages,
+        "temperature": settings.temperature,
+        "max_tokens": max_tokens,
+        "stream": stream
+    });
+    if crate::model::is_private_address(&settings.base_url) {
+        body["chat_template_kwargs"] = json!({"enable_thinking": false});
+    }
+    body
+}
+
 /// One streaming request. Each new piece of text is handed to `on_delta` as it
 /// arrives; the finished reply is returned once the server closes the stream.
 /// A server that ignores `"stream": true` and answers with one JSON body is
@@ -155,13 +179,7 @@ pub(crate) fn stream_once(
     on_delta: &mut dyn FnMut(&str),
 ) -> Result<Reply, String> {
     let url = endpoint(&settings.base_url);
-    let body = json!({
-        "model": settings.model,
-        "messages": messages,
-        "temperature": settings.temperature,
-        "max_tokens": max_tokens,
-        "stream": true
-    });
+    let body = chat_body(settings, messages, max_tokens, true);
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(STREAM_CONNECT_TIMEOUT)
         .timeout_read(STREAM_READ_TIMEOUT)
@@ -278,6 +296,7 @@ pub(crate) fn stream_once(
 /// piece by piece, later rounds (after a token limit) are stitched on and
 /// announced with one delta, so nothing appears twice. `on_delta` must append
 /// to the same text the caller already holds.
+#[allow(clippy::too_many_arguments)] // streaming twin carries the whole chapter context
 pub fn stream_with_target(
     settings: &AiSettings,
     prompt: &str,

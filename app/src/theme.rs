@@ -19,12 +19,13 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// The three faces Folio can wear.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Look {
     /// Neutral greys and a light navigation column, with the brand orange as
     /// accent.
     White,
     /// Warm paper, dark ink, terracotta — the original look.
+    #[default]
     Paper,
     /// Graphite and near-black with light text, accented in the brand orange.
     Corpo,
@@ -72,12 +73,6 @@ impl Look {
     /// True for a palette meant to be read in the dark.
     pub fn is_dark(self) -> bool {
         matches!(self, Look::Corpo)
-    }
-}
-
-impl Default for Look {
-    fn default() -> Self {
-        Look::Paper
     }
 }
 
@@ -314,6 +309,13 @@ colour_shortcuts! {
 const SERIF_FAMILY: &str = "folio-serif";
 const SERIF_DATA: &str = "folio-serif-data";
 
+const BOLD_FAMILY: &str = "folio-bold";
+const ITALIC_FAMILY: &str = "folio-italic";
+const BOLD_ITALIC_FAMILY: &str = "folio-bold-italic";
+const BOLD_DATA: &str = "folio-bold-data";
+const ITALIC_DATA: &str = "folio-italic-data";
+const BOLD_ITALIC_DATA: &str = "folio-bold-italic-data";
+
 /// The family the writing face is installed under, whatever the look.
 pub fn writing_family() -> FontFamily {
     FontFamily::Name(Arc::from(SERIF_FAMILY))
@@ -333,9 +335,28 @@ pub fn serif_id(size: f32) -> FontId {
     FontId::new(size, serif())
 }
 
+/// The installed writing face, whatever the look. The chapter title, body and
+/// draft use this; White and Corpo keep their own sans face for the rest of the
+/// window.
+pub fn writing_id(size: f32) -> FontId {
+    FontId::new(size, writing_family())
+}
+
 /// The brand face: the "F" mark stays a serif in every look.
 pub fn brand_id(size: f32) -> FontId {
     FontId::new(size, writing_family())
+}
+
+pub fn serif_bold_id(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(Arc::from(BOLD_FAMILY)))
+}
+
+pub fn serif_italic_id(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(Arc::from(ITALIC_FAMILY)))
+}
+
+pub fn serif_bold_italic_id(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(Arc::from(BOLD_ITALIC_FAMILY)))
 }
 
 /// A rounded corner for the live look. The number is the Paper value — the
@@ -517,6 +538,7 @@ pub fn install_fonts(ctx: &egui::Context, path: Option<&Path>) {
                 .filter(|bytes| bytes.len() > 10_000)
         });
     }
+    let writing_bytes = bytes.clone();
     let family = writing_family();
     if let Some(bytes) = bytes {
         fonts
@@ -535,7 +557,93 @@ pub fn install_fonts(ctx: &egui::Context, path: Option<&Path>) {
             .unwrap_or_default();
         fonts.families.insert(family, fallback);
     }
+
+    // The proportional family list is the fallback for every face, exactly like
+    // the writing face above.
+    let proportional_fallback = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+
+    // Base family name for the chosen writing face: a matched system font's
+    // name, or "Arial" when nothing matches (or no path was given).
+    let base = base_family_name(path);
+
+    // Build the bold, italic and bold-italic families. Prefer an installed
+    // face named "{base} Bold" etc.; fall back to the Arial .ttf files; if
+    // even those cannot be read, reuse the normal writing face so a missing
+    // style never renders as blank text.
+    let styles: [(&str, &str, &str, &str); 3] = [
+        (BOLD_FAMILY, BOLD_DATA, "Bold", "arialbd.ttf"),
+        (ITALIC_FAMILY, ITALIC_DATA, "Italic", "ariali.ttf"),
+        (
+            BOLD_ITALIC_FAMILY,
+            BOLD_ITALIC_DATA,
+            "Bold Italic",
+            "arialbi.ttf",
+        ),
+    ];
+    for (family_name, data_name, style, arial_file) in styles {
+        let installed_name = format_face_name(&base, style);
+        let mut face_bytes = find_system_font(&installed_name)
+            .and_then(|p| std::fs::read(p).ok())
+            .filter(|b| b.len() > 10_000);
+        if face_bytes.is_none() {
+            let arial_path = arial_fallback_path(arial_file);
+            face_bytes = std::fs::read(arial_path).ok().filter(|b| b.len() > 10_000);
+        }
+        if face_bytes.is_none() {
+            face_bytes = writing_bytes.clone();
+        }
+        let target_family = FontFamily::Name(Arc::from(family_name));
+        if let Some(bytes) = face_bytes {
+            fonts
+                .font_data
+                .insert(data_name.to_owned(), Arc::new(FontData::from_owned(bytes)));
+            let mut family_list = vec![data_name.to_owned()];
+            family_list.extend(proportional_fallback.iter().cloned());
+            fonts.families.insert(target_family, family_list);
+        } else {
+            fonts
+                .families
+                .insert(target_family, proportional_fallback.clone());
+        }
+    }
+
     ctx.set_fonts(fonts);
+}
+
+fn find_system_font(name: &str) -> Option<std::path::PathBuf> {
+    crate::fonts::system_fonts()
+        .into_iter()
+        .find(|f| f.name.eq_ignore_ascii_case(name))
+        .map(|f| f.path)
+}
+
+fn base_family_name(path: Option<&Path>) -> String {
+    if let Some(path) = path {
+        if let Some(entry) = crate::fonts::system_fonts()
+            .iter()
+            .find(|f| f.path == *path)
+        {
+            return entry.name.clone();
+        }
+    }
+    "Arial".to_string()
+}
+
+fn arial_fallback_path(file: &str) -> std::path::PathBuf {
+    if let Some(windir) = std::env::var_os("WINDIR") {
+        std::path::PathBuf::from(windir).join("Fonts").join(file)
+    } else {
+        std::path::PathBuf::from("C:\\Windows\\Fonts").join(file)
+    }
+}
+
+/// Build the installed face name, e.g. `("Georgia", "Bold") -> "Georgia Bold"`.
+pub fn format_face_name(base: &str, style: &str) -> String {
+    format!("{} {}", base, style)
 }
 
 /// System serifs to try when the author has not chosen one. All of these are
@@ -695,6 +803,16 @@ mod tests {
     }
 
     #[test]
+    fn the_chapter_keeps_the_writing_face_in_every_look() {
+        let _turn = turn();
+        for look in Look::ALL {
+            set_look(look);
+            assert_eq!(writing_id(18.0).family, writing_family());
+        }
+        set_look(Look::Paper);
+    }
+
+    #[test]
     fn every_look_stays_readable() {
         let _turn = turn();
         // Paper is frozen by construction and checked separately, so only the
@@ -771,6 +889,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn format_face_name_combines_base_and_style() {
+        assert_eq!(format_face_name("Georgia", "Bold"), "Georgia Bold");
+        assert_eq!(
+            format_face_name("Arial", "Bold Italic"),
+            "Arial Bold Italic"
+        );
     }
 
     #[test]

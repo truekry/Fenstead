@@ -22,6 +22,10 @@ pub(crate) struct Config {
     pub export_dir: String,
     #[serde(default = "yes")]
     pub export_pdf: bool,
+    #[serde(default)]
+    pub export_docx: bool,
+    #[serde(default)]
+    pub export_epub: bool,
     /// The look chosen in the settings. Older config files have none and open
     /// in Paper.
     #[serde(default)]
@@ -40,6 +44,8 @@ impl Config {
             writing_size: library.writing_size,
             export_dir: library.export_dir.clone(),
             export_pdf: library.export_pdf,
+            export_docx: library.export_docx,
+            export_epub: library.export_epub,
             look: library.look,
             active_story_key: library
                 .stories
@@ -62,6 +68,8 @@ impl Config {
             writing_size: self.writing_size,
             export_dir: self.export_dir,
             export_pdf: self.export_pdf,
+            export_docx: self.export_docx,
+            export_epub: self.export_epub,
             look: self.look,
         };
         normalize(&mut library);

@@ -355,3 +355,24 @@ fn an_error_frame_keeps_the_text_that_arrived() {
     assert_eq!(deltas, vec!["First."], "the caller keeps what arrived");
     worker.join().expect("mock server finished");
 }
+
+#[test]
+fn a_local_endpoint_is_asked_not_to_think() {
+    let local = AiSettings {
+        base_url: "192.168.178.22:5001/v1".to_string(),
+        ..Default::default()
+    };
+    let body = chat_body(&local, &[], 128, true);
+    assert_eq!(
+        body["chat_template_kwargs"]["enable_thinking"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(body["stream"].as_bool(), Some(true));
+
+    let cloud = AiSettings {
+        base_url: "https://api.openai.com/v1".to_string(),
+        ..Default::default()
+    };
+    let body = chat_body(&cloud, &[], 128, true);
+    assert!(body.get("chat_template_kwargs").is_none());
+}

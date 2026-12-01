@@ -1,6 +1,52 @@
 //! Story, chapter and draft data, and the fingerprint that notices an edit.
 
 use super::*;
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunFormat {
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FormatRun {
+    pub start: usize, // char index, inclusive
+    pub end: usize,   // char index, exclusive
+    #[serde(flatten)]
+    pub format: RunFormat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatAttr {
+    Bold,
+    Italic,
+    Underline,
+}
+
+impl RunFormat {
+    pub fn has(self, attr: FormatAttr) -> bool {
+        match attr {
+            FormatAttr::Bold => self.bold,
+            FormatAttr::Italic => self.italic,
+            FormatAttr::Underline => self.underline,
+        }
+    }
+
+    pub fn toggled(self, attr: FormatAttr) -> Self {
+        let mut next = self;
+        match attr {
+            FormatAttr::Bold => next.bold = !next.bold,
+            FormatAttr::Italic => next.italic = !next.italic,
+            FormatAttr::Underline => next.underline = !next.underline,
+        }
+        next
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Story {
@@ -64,6 +110,8 @@ pub struct Chapter {
     /// the author accepts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<Draft>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formats: Vec<FormatRun>,
 }
 
 /// One pending AI suggestion, kept as data so it survives a restart.
@@ -190,7 +238,7 @@ impl Story {
     }
 
     /// The earlier chapters whose own summaries still travel one by one.
-    pub fn recent_summaries<'a>(&'a self, position: usize, window: usize) -> Vec<&'a Chapter> {
+    pub fn recent_summaries(&self, position: usize, window: usize) -> Vec<&Chapter> {
         let start = self.recent_start(position, window);
         let end = position.min(self.chapters.len());
         self.chapters[start.min(end)..end]
@@ -222,11 +270,7 @@ impl Story {
     /// Earlier chapters that would otherwise be missing from the AI's memory.
     /// Outside the window a stale summary also counts as missing, because the
     /// story-so-far block is built from it.
-    pub fn chapters_needing_summary<'a>(
-        &'a self,
-        position: usize,
-        window: usize,
-    ) -> Vec<&'a Chapter> {
+    pub fn chapters_needing_summary(&self, position: usize, window: usize) -> Vec<&Chapter> {
         let end = position.min(self.chapters.len());
         let window_start = self.recent_start(end, window);
         self.chapters[..end]
@@ -345,8 +389,230 @@ impl Chapter {
         }
         moved
     }
+
+    pub fn set_body(&mut self, new_body: String) {
+        if self.body == new_body {
+            return;
+        }
+        let old = self.body.clone();
+        adjust_formats(&mut self.formats, &old, &new_body);
+        self.body = new_body;
+        normalize_formats(&mut self.formats, self.body.chars().count());
+    }
+
+    pub fn toggle_format(&mut self, range: Range<usize>, attr: FormatAttr) {
+        let n = self.body.chars().count();
+        toggle_run_format(&mut self.formats, n, range, attr);
+    }
+
+    #[cfg(test)]
+    pub fn format_at(&self, index: usize) -> RunFormat {
+        run_format_at(&self.formats, index)
+    }
+
+    #[cfg(test)]
+    pub fn format_segments(&self) -> Vec<(Range<usize>, RunFormat)> {
+        run_segments(&self.formats, self.body.chars().count())
+    }
 }
 
+pub(crate) fn run_format_at(runs: &[FormatRun], index: usize) -> RunFormat {
+    runs.iter()
+        .find(|run| run.start <= index && index < run.end)
+        .map(|run| run.format)
+        .unwrap_or_default()
+}
+
+pub(crate) fn run_segments(runs: &[FormatRun], len: usize) -> Vec<(Range<usize>, RunFormat)> {
+    let mut segments = Vec::new();
+    let mut index = 0;
+    while index < len {
+        let format = run_format_at(runs, index);
+        let mut end = index + 1;
+        while end < len && run_format_at(runs, end) == format {
+            end += 1;
+        }
+        segments.push((index..end, format));
+        index = end;
+    }
+    segments
+}
+
+pub(crate) fn runs_have_format(
+    runs: &[FormatRun],
+    len: usize,
+    range: &Range<usize>,
+    attr: FormatAttr,
+) -> bool {
+    let start = range.start.min(len);
+    let end = range.end.min(len);
+    (start..end).all(|index| match attr {
+        FormatAttr::Bold => run_format_at(runs, index).bold,
+        FormatAttr::Italic => run_format_at(runs, index).italic,
+        FormatAttr::Underline => run_format_at(runs, index).underline,
+    })
+}
+
+pub(crate) fn toggle_run_format(
+    runs: &mut Vec<FormatRun>,
+    len: usize,
+    range: Range<usize>,
+    attr: FormatAttr,
+) {
+    let mut per: Vec<RunFormat> = (0..len).map(|index| run_format_at(runs, index)).collect();
+    let start = range.start.min(len);
+    let end = range.end.min(len);
+    let all = (start..end).all(|index| match attr {
+        FormatAttr::Bold => per[index].bold,
+        FormatAttr::Italic => per[index].italic,
+        FormatAttr::Underline => per[index].underline,
+    });
+    let value = !all;
+    for format in per.iter_mut().take(end).skip(start) {
+        match attr {
+            FormatAttr::Bold => format.bold = value,
+            FormatAttr::Italic => format.italic = value,
+            FormatAttr::Underline => format.underline = value,
+        }
+    }
+    let mut rebuilt = Vec::new();
+    let mut index = 0;
+    while index < len {
+        let format = per[index];
+        let mut end = index + 1;
+        while end < len && per[end] == format {
+            end += 1;
+        }
+        if format != RunFormat::default() {
+            rebuilt.push(FormatRun {
+                start: index,
+                end,
+                format,
+            });
+        }
+        index = end;
+    }
+    *runs = rebuilt;
+    normalize_formats(runs, len);
+}
+
+pub(crate) fn adjust_formats(runs: &mut Vec<FormatRun>, old: &str, new: &str) {
+    adjust_formats_with(runs, old, new, None);
+}
+
+/// Like `adjust_formats`, but text inserted by the edit gets `forced` instead
+/// of the formatting at the insertion point. The editor uses this for the
+/// pending B/I/U state: toggling a style with only a cursor active styles the
+/// next typed text.
+pub(crate) fn adjust_formats_with(
+    runs: &mut Vec<FormatRun>,
+    old: &str,
+    new: &str,
+    forced: Option<RunFormat>,
+) {
+    if runs.is_empty() && forced.is_none_or(|format| format == RunFormat::default()) {
+        return;
+    }
+    let old_chars: Vec<char> = old.chars().collect();
+    let new_chars: Vec<char> = new.chars().collect();
+    let old_len = old_chars.len();
+    let new_len = new_chars.len();
+
+    let mut prefix = 0;
+    while prefix < old_len && prefix < new_len && old_chars[prefix] == new_chars[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < old_len.saturating_sub(prefix)
+        && suffix < new_len.saturating_sub(prefix)
+        && old_chars[old_len - 1 - suffix] == new_chars[new_len - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let new_start = prefix;
+    let new_end = new_len - suffix;
+
+    let insert_format = forced.unwrap_or_else(|| {
+        if new_start < new_end {
+            // insertion point = prefix (char index in old)
+            runs.iter()
+                .find(|r| r.start <= prefix && prefix < r.end)
+                .map(|r| r.format)
+                .unwrap_or_default()
+        } else {
+            RunFormat::default()
+        }
+    });
+
+    fn format_at_old(runs: &[FormatRun], idx: usize) -> RunFormat {
+        runs.iter()
+            .find(|r| r.start <= idx && idx < r.end)
+            .map(|r| r.format)
+            .unwrap_or_default()
+    }
+
+    let mut per = vec![RunFormat::default(); new_len];
+    for (j, format) in per.iter_mut().enumerate() {
+        if j < prefix {
+            *format = format_at_old(runs, j);
+        } else if j >= new_end {
+            let old_idx = old_len - (new_len - j);
+            if old_idx < old_len {
+                *format = format_at_old(runs, old_idx);
+            }
+        } else {
+            *format = insert_format;
+        }
+    }
+
+    let mut new_runs = Vec::new();
+    let mut i = 0;
+    while i < new_len {
+        let f = per[i];
+        let mut j = i + 1;
+        while j < new_len && per[j] == f {
+            j += 1;
+        }
+        if f != RunFormat::default() {
+            new_runs.push(FormatRun {
+                start: i,
+                end: j,
+                format: f,
+            });
+        }
+        i = j;
+    }
+    *runs = new_runs;
+    normalize_formats(runs, new_len);
+}
+
+fn normalize_formats(runs: &mut Vec<FormatRun>, len: usize) {
+    for r in runs.iter_mut() {
+        if r.start > len {
+            r.start = len;
+        }
+        if r.end > len {
+            r.end = len;
+        }
+        if r.start > r.end {
+            r.end = r.start;
+        }
+    }
+    runs.retain(|r| r.start < r.end);
+    runs.sort_by_key(|r| r.start);
+    let mut merged: Vec<FormatRun> = Vec::new();
+    for r in runs.drain(..) {
+        if let Some(last) = merged.last_mut() {
+            if last.end == r.start && last.format == r.format {
+                last.end = r.end;
+                continue;
+            }
+        }
+        merged.push(r);
+    }
+    *runs = merged;
+}
 /// How much of the condensed conversation stays in the request. At about 300
 /// tokens it is a paragraph of memory, not a second story.
 pub(crate) const CHAT_MEMORY_CHARS: usize = 1200;

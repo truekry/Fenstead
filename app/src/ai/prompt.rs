@@ -523,6 +523,7 @@ pub fn chat_prompt(
 
 /// The same prompt, with the paragraphs around the passage. Only Rewrite and
 /// Elaborate use them; the app passes them so a rewrite joins its neighbours.
+#[allow(clippy::too_many_arguments)] // prompt builder takes the whole chapter context
 pub fn chat_prompt_with_neighbours(
     story: &Story,
     chapter: &Chapter,

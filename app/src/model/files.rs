@@ -81,6 +81,20 @@ pub fn pdf_file_name(name: &str) -> String {
     )
 }
 
+pub fn docx_file_name(name: &str) -> String {
+    format!(
+        "{}.docx",
+        file_name_part(without_extension(name, ".docx"), "Story")
+    )
+}
+
+pub fn epub_file_name(name: &str) -> String {
+    format!(
+        "{}.epub",
+        file_name_part(without_extension(name, ".epub"), "Story")
+    )
+}
+
 pub fn chapter_file_name(name: &str, story: &Story, index: usize) -> String {
     let chapter = &story.chapters[index];
     format!(
@@ -115,6 +129,16 @@ pub fn pdf_target(name: &str, dir: &Path) -> PathBuf {
     dir.join(pdf_file_name(name))
 }
 
+/// Where the DOCX for `name` goes inside `dir`.
+pub fn docx_target(name: &str, dir: &Path) -> PathBuf {
+    dir.join(docx_file_name(name))
+}
+
+/// Where the EPUB for `name` goes inside `dir`.
+pub fn epub_target(name: &str, dir: &Path) -> PathBuf {
+    dir.join(epub_file_name(name))
+}
+
 /// Where each chapter file for `name` goes inside `dir`.
 pub fn chapter_targets(name: &str, story: &Story, dir: &Path) -> Vec<PathBuf> {
     (0..story.chapters.len())
@@ -127,6 +151,32 @@ pub fn export_pdf(story: &Story, name: &str, dir: &Path) -> Result<PathBuf, Stri
     fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder: {e}"))?;
     let path = pdf_target(name, dir);
     fs::write(&path, crate::pdf::story_pdf(story))
+        .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// The whole story as one Word document, written into `dir` under `name`.
+pub fn export_docx(story: &Story, name: &str, dir: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder: {e}"))?;
+    let path = docx_target(name, dir);
+    let mut zip = ZipWriter::new();
+    for (part_name, bytes) in docx_parts(story) {
+        zip.add(part_name, &bytes);
+    }
+    fs::write(&path, zip.finish())
+        .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// The whole story as one EPUB book, written into `dir` under `name`.
+pub fn export_epub(story: &Story, name: &str, dir: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder: {e}"))?;
+    let path = epub_target(name, dir);
+    let mut zip = ZipWriter::new();
+    for (part_name, bytes) in epub_parts(story) {
+        zip.add(part_name.as_str(), &bytes);
+    }
+    fs::write(&path, zip.finish())
         .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(path)
 }

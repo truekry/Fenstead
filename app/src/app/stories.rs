@@ -379,6 +379,21 @@ impl FolioApp {
         }
     }
 
+    /// Remove everything in the bin for good. There is no Undo afterwards.
+    pub(crate) fn empty_trash_now(&mut self) {
+        let count = self.trash.len();
+        self.trash.clear();
+        self.confirm = None;
+        // A delete notice that is still up would offer an Undo for an item that
+        // no longer exists.
+        self.toast = None;
+        self.mark_dirty();
+        self.notify(
+            format!("Bin emptied. {} removed.", plural(count, "item", "items")),
+            false,
+        );
+    }
+
     pub(crate) fn edit_lore(&mut self, entry_id: Option<String>) {
         let Some(story) = self.library.stories.get(self.active_story) else {
             return;
@@ -437,6 +452,7 @@ impl FolioApp {
                 chat_summary: String::new(),
                 steering: String::new(),
                 draft: None,
+                formats: Vec::new(),
             }],
             lore: Vec::new(),
             chat: Vec::new(),
@@ -481,6 +497,7 @@ impl FolioApp {
                 chat_summary: String::new(),
                 steering: String::new(),
                 draft: None,
+                formats: Vec::new(),
             });
             story.next_chapter = number.saturating_add(1);
             let index = story.chapters.len() - 1;

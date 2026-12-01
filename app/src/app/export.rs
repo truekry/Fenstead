@@ -86,6 +86,12 @@ impl FolioApp {
         let kind = self.export_kind;
         let result = match kind {
             ExportKind::Pdf => crate::model::export_pdf(&story, &name, &dir).map(|path| vec![path]),
+            ExportKind::Docx => {
+                crate::model::export_docx(&story, &name, &dir).map(|path| vec![path])
+            }
+            ExportKind::Epub => {
+                crate::model::export_epub(&story, &name, &dir).map(|path| vec![path])
+            }
             ExportKind::Chapters => crate::model::export_chapters(&story, &name, &dir),
         };
         match result {
@@ -94,6 +100,24 @@ impl FolioApp {
                 self.export_names.insert(story.key.clone(), name.clone());
                 let message = match kind {
                     ExportKind::Pdf => format!(
+                        "Wrote {} to {}",
+                        files
+                            .first()
+                            .and_then(|path| path.file_name())
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        dir.display()
+                    ),
+                    ExportKind::Docx => format!(
+                        "Wrote {} to {}",
+                        files
+                            .first()
+                            .and_then(|path| path.file_name())
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        dir.display()
+                    ),
+                    ExportKind::Epub => format!(
                         "Wrote {} to {}",
                         files
                             .first()
@@ -115,9 +139,17 @@ impl FolioApp {
         // Remember the choice, so the next export starts where this one ended.
         let dir_text = dir.display().to_string();
         let wants_pdf = kind == ExportKind::Pdf;
-        if self.library.export_dir != dir_text || self.library.export_pdf != wants_pdf {
+        let wants_docx = kind == ExportKind::Docx;
+        let wants_epub = kind == ExportKind::Epub;
+        if self.library.export_dir != dir_text
+            || self.library.export_pdf != wants_pdf
+            || self.library.export_docx != wants_docx
+            || self.library.export_epub != wants_epub
+        {
             self.library.export_dir = dir_text;
             self.library.export_pdf = wants_pdf;
+            self.library.export_docx = wants_docx;
+            self.library.export_epub = wants_epub;
             self.mark_dirty();
         }
     }
@@ -132,6 +164,8 @@ pub(crate) fn export_targets(
 ) -> Vec<PathBuf> {
     match kind {
         ExportKind::Pdf => vec![crate::model::pdf_target(name, dir)],
+        ExportKind::Docx => vec![crate::model::docx_target(name, dir)],
+        ExportKind::Epub => vec![crate::model::epub_target(name, dir)],
         ExportKind::Chapters => crate::model::chapter_targets(name, story, dir),
     }
 }

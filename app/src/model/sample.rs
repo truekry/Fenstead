@@ -15,6 +15,7 @@ pub(crate) fn chapter(_id: u64, title: &str, body: &str, summary: &str, source: 
         chat_summary: String::new(),
         steering: String::new(),
         draft: None,
+        formats: Vec::new(),
     }
 }
 

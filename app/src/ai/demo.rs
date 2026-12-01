@@ -22,7 +22,7 @@ pub fn local_summary(chapter: &Chapter) -> String {
             }
         }
     }
-    if current.trim().split_whitespace().count() >= 5 {
+    if current.split_whitespace().count() >= 5 {
         sentences.push(current.trim().to_string());
     }
     if sentences.is_empty() {
@@ -85,7 +85,7 @@ pub fn demo_reply(
                 // The author asked something specific: answer it, the way the
                 // desk always did before the panel became a brainstorm board.
                 let anchor = format!("\"{}\"", trim_chars(ask, 90));
-                let turn = if seed % 2 == 0 {
+                let turn = if seed.is_multiple_of(2) {
                     format!("{name} does the sensible thing first, and it fails in a way that reveals something true about {place}.")
                 } else {
                     format!("{name} is interrupted by something ordinary — a cup, a key, a voice from the lane — and the ordinary thing is what makes the scene strange.")
@@ -96,7 +96,7 @@ pub fn demo_reply(
             }
             let ideas = [
                 format!("{name} follows the light and finds the missing door standing open in the middle of the room, with the sea visible through it. It creates trouble because the house is choosing a way out that {name} cannot follow."),
-                format!("Wren arrives with a second lantern and refuses to come inside. It creates trouble because the one person who knows the rules will only explain them from the threshold."),
+                "Wren arrives with a second lantern and refuses to come inside. It creates trouble because the one person who knows the rules will only explain them from the threshold.".to_string(),
                 format!("The bell rings a third time and every clock in the house starts moving backwards. It creates trouble because {name} realises the tide is not returning — it is being called."),
                 format!("{name} finds a page of the map in their own handwriting, dated tomorrow. It creates trouble because being right has never once made {name} safe."),
                 format!("Someone knocks from inside the sealed wall. It creates trouble because {name} has already decided the house is empty, and now has to decide whether to answer."),

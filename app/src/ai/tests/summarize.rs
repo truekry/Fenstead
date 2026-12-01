@@ -253,7 +253,7 @@ fn a_summary_within_the_tolerance_is_left_alone() {
     assert_eq!(trim_to_target(twelve, 10), (twelve.to_string(), false));
     // A target of zero means no limit.
     let long = "word. ".repeat(500);
-    assert_eq!(trim_to_target(&long, 0).1, false);
+    assert!(!trim_to_target(&long, 0).1);
 }
 
 #[test]

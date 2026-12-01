@@ -20,6 +20,8 @@ impl FolioApp {
         let mut close_requested = false;
         let mut jump: Option<Range<usize>> = None;
         let mut do_replace = false;
+        let mut do_replace_one = false;
+        let mut do_replace_book = false;
         let mut nav_next = false;
         let mut nav_prev = false;
 
@@ -66,6 +68,10 @@ impl FolioApp {
             if match_case.changed() {
                 self.find_index = None;
             }
+            let whole_word = ui.checkbox(&mut self.find_whole_word, "Whole word");
+            if whole_word.changed() {
+                self.find_index = None;
+            }
             let enter = response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if enter {
                 nav_next = true;
@@ -77,6 +83,7 @@ impl FolioApp {
             &chapter.body,
             &query,
             self.find_match_case,
+            self.find_whole_word,
         );
         let total = ranges.len();
         ui.horizontal_wrapped(|ui| {
@@ -164,31 +171,90 @@ impl FolioApp {
             );
             ui.add_space(5.0);
             let can_replace = total > 0;
-            let button = Button::new(
-                RichText::new("Replace all")
-                    .size(11.5)
-                    .strong()
-                    .color(Color32::WHITE),
-            )
-            .fill(C::accent())
-            .stroke(Stroke::NONE)
-            .corner_radius(theme::radius(8))
-            .min_size(Vec2::new(92.0, 27.0));
-            if ui
-                .add_enabled(can_replace, button)
-                .on_hover_text(
-                    "Every match in this chapter changes at once; the notice offers Undo",
+            let book_matches: usize = story
+                .chapters
+                .iter()
+                .map(|chapter| {
+                    find_char_ranges_opts(
+                        &chapter.body,
+                        &query,
+                        self.find_match_case,
+                        self.find_whole_word,
+                    )
+                    .len()
+                })
+                .sum();
+            let can_replace_book = book_matches > 0 && story.chapters.len() > 1;
+            ui.horizontal_wrapped(|ui| {
+                let replace_one = Button::new(
+                    RichText::new("Replace")
+                        .size(11.5)
+                        .strong()
+                        .color(Color32::WHITE),
                 )
-                .clicked()
-            {
-                do_replace = true;
-            }
+                .fill(C::accent())
+                .stroke(Stroke::NONE)
+                .corner_radius(theme::radius(8))
+                .min_size(Vec2::new(78.0, 27.0));
+                if ui
+                    .add_enabled(can_replace, replace_one)
+                    .on_hover_text("Replace one match, then jump to the next")
+                    .clicked()
+                {
+                    do_replace_one = true;
+                }
+                let replace_all = Button::new(
+                    RichText::new("Replace all")
+                        .size(11.5)
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(C::accent())
+                .stroke(Stroke::NONE)
+                .corner_radius(theme::radius(8))
+                .min_size(Vec2::new(92.0, 27.0));
+                if ui
+                    .add_enabled(can_replace, replace_all)
+                    .on_hover_text(
+                        "Every match in this chapter changes at once; the notice offers Undo",
+                    )
+                    .clicked()
+                {
+                    do_replace = true;
+                }
+                if story.chapters.len() > 1 {
+                    let replace_book = Button::new(
+                        RichText::new("Replace in book")
+                            .size(11.5)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(C::accent())
+                    .stroke(Stroke::NONE)
+                    .corner_radius(theme::radius(8))
+                    .min_size(Vec2::new(104.0, 27.0));
+                    if ui
+                        .add_enabled(can_replace_book, replace_book)
+                        .on_hover_text(
+                            "Every match in every chapter changes at once; the notice offers Undo",
+                        )
+                        .clicked()
+                    {
+                        do_replace_book = true;
+                    }
+                }
+            });
             ui.add(
                 Label::new(
                     RichText::new(if total > 0 {
                         format!(
                             "{} in this chapter  ·  you can take it back from the notice",
                             plural(total, "match", "matches")
+                        )
+                    } else if book_matches > 0 {
+                        format!(
+                            "{} in this book  ·  open Replace in book",
+                            plural(book_matches, "match", "matches")
                         )
                     } else {
                         "No chapter matches to replace".to_string()
@@ -218,6 +284,28 @@ impl FolioApp {
         if let Some(range) = jump {
             self.editor_selection = None;
             self.pending_selection = Some((chapter.key.clone(), range));
+        } else if do_replace_one {
+            let query = self.find_query.trim().to_string();
+            let replacement = self.find_replacement.clone();
+            let match_case = self.find_match_case;
+            let whole_word = self.find_whole_word;
+            let index = self.find_index.unwrap_or(0);
+            let story_id = story.key.clone();
+            let chapter_id = chapter.key.clone();
+            if self
+                .replace_one_in_chapter(
+                    &story_id,
+                    &chapter_id,
+                    &query,
+                    &replacement,
+                    match_case,
+                    whole_word,
+                    index,
+                )
+                .is_none()
+            {
+                self.notify("No match to replace.", false);
+            }
         } else if do_replace {
             let query = self.find_query.trim().to_string();
             let matches = find_ranges_cached(
@@ -225,17 +313,47 @@ impl FolioApp {
                 &chapter.body,
                 &query,
                 self.find_match_case,
+                self.find_whole_word,
             )
             .len();
             self.confirm = Some(Confirm::Replace {
                 query,
                 replacement: self.find_replacement.clone(),
                 match_case: self.find_match_case,
+                whole_word: self.find_whole_word,
                 matches,
                 chapters: 1,
                 story_title: story.title.clone(),
                 chapter_id: Some(chapter.key.clone()),
                 chapter_title: chapter.title.clone(),
+            });
+        } else if do_replace_book {
+            let query = self.find_query.trim().to_string();
+            let replacement = self.find_replacement.clone();
+            let match_case = self.find_match_case;
+            let whole_word = self.find_whole_word;
+            let matches: usize = story
+                .chapters
+                .iter()
+                .map(|c| find_char_ranges_opts(&c.body, &query, match_case, whole_word).len())
+                .sum();
+            let chapters = story
+                .chapters
+                .iter()
+                .filter(|c| {
+                    !find_char_ranges_opts(&c.body, &query, match_case, whole_word).is_empty()
+                })
+                .count();
+            self.confirm = Some(Confirm::Replace {
+                query,
+                replacement,
+                match_case,
+                whole_word,
+                matches,
+                chapters,
+                story_title: story.title.clone(),
+                chapter_id: None,
+                chapter_title: String::new(),
             });
         }
     }

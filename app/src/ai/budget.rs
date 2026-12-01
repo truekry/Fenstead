@@ -33,11 +33,10 @@ pub(crate) fn history_tokens(history: &[ChatMessage]) -> usize {
 /// One line for the prompt editor: how big a request is right now, and how much
 /// of the endpoint's window it takes. Zero means no window was reported.
 pub(crate) fn size_line(label: &str, tokens: usize, window: usize) -> String {
-    if window == 0 {
-        format!("{label} ≈ {tokens} tokens · context window not reported")
-    } else {
-        let percent = (tokens * 100 + window / 2) / window;
+    if let Some(percent) = (tokens * 100 + window / 2).checked_div(window) {
         format!("{label} ≈ {tokens} tokens · {percent} % of the {window} window")
+    } else {
+        format!("{label} ≈ {tokens} tokens · context window not reported")
     }
 }
 
