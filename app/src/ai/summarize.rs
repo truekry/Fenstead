@@ -10,7 +10,7 @@ pub const SUMMARY_BLOCK_WORDS: usize = crate::model::DEFAULT_SUMMARY_BLOCK_SIZE;
 
 /// The smallest block the settings allow. Below this, a summary would have to
 /// ask the model to compress a whole scene into a sentence.
-pub const SUMMARY_BLOCK_MIN_WORDS: usize = 300;
+pub const SUMMARY_BLOCK_MIN_WORDS: usize = 1000;
 
 /// The largest block the settings allow.
 pub const SUMMARY_BLOCK_MAX_WORDS: usize = 2000;

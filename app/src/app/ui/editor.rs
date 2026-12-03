@@ -81,9 +81,13 @@ impl FolioApp {
                 let stats = text_stats(&body);
                 // What the draft block should show right now: the live one
                 // while it grows, otherwise the saved draft under this chapter.
-                let prose_streaming = self.job.as_ref().is_some_and(
-                    |job| matches!(&job.kind, JobKind::Action(action) if action.is_prose()),
-                );
+                let generating = self.job.as_ref().is_some_and(|job| {
+                    matches!(job.kind, JobKind::GenerateChapter { .. })
+                });
+                let prose_streaming = generating
+                    || self.job.as_ref().is_some_and(
+                        |job| matches!(&job.kind, JobKind::Action(action) if action.is_prose()),
+                    );
                 let busy = self.job.is_some();
                 let live_match = self
                     .draft_live
@@ -95,8 +99,28 @@ impl FolioApp {
                         self.draft_error.clone(),
                         prose_streaming,
                     ),
-                    None => (chapter.draft.clone(), None, false),
+                    // The plan has no text to stream, but Stop must stay reachable.
+                    None => (
+                        chapter.draft.clone(),
+                        self.draft_error.clone(),
+                        generating,
+                    ),
                 };
+                let gen_progress = self
+                    .gen_run
+                    .as_ref()
+                    .filter(|run| run.story_id == story_id && run.chapter_id == chapter_id)
+                    .map(|run| {
+                        if run.blocks.is_empty() {
+                            "Planning the chapter…".to_string()
+                        } else {
+                            format!(
+                                "Block {} of {}",
+                                (run.next + 1).min(run.blocks.len()),
+                                run.blocks.len()
+                            )
+                        }
+                    });
                 let user_scrolled = ui.input(|i| {
                     i.raw_scroll_delta.y.abs() > 0.5 || i.smooth_scroll_delta.y.abs() > 0.5
                 });
@@ -688,6 +712,7 @@ impl FolioApp {
                                 ui,
                                 draft,
                                 draft_streaming,
+                                gen_progress.as_deref(),
                                 draft_error.as_deref(),
                                 follow,
                                 reveal,

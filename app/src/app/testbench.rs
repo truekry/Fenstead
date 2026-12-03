@@ -81,6 +81,7 @@ fn write_the_test_bench() {
         chapter.key = format!("BEN1-{:03}", index + 1);
         chapter.title = title.to_string();
         chapter.body = body;
+        chapter.formats = bench_formats(&chapter.body);
         chapter.summary.clear();
         chapter.summary_source.clear();
         chapter.summary_body_len = 0;
@@ -144,7 +145,7 @@ fn write_the_test_bench() {
             aliases: aliases.to_string(),
             triggers: triggers.to_string(),
             description: description.to_string(),
-            pinned: false,
+            pinned: number == 0,
             invented: false,
         });
     }
@@ -168,4 +169,49 @@ fn strip_leading_title(body: &str, title: &str) -> String {
         }
     }
     body.to_string()
+}
+
+/// A little formatting, so the bench shows bold, italic and underline in the
+/// editor and in the exports without inventing new prose.
+fn bench_formats(body: &str) -> Vec<crate::model::FormatRun> {
+    let mut runs = Vec::new();
+    let styles = [
+        (
+            "Mira",
+            crate::model::RunFormat {
+                bold: true,
+                italic: false,
+                underline: false,
+            },
+        ),
+        (
+            "harbour",
+            crate::model::RunFormat {
+                bold: false,
+                italic: true,
+                underline: false,
+            },
+        ),
+        (
+            "ninth tide",
+            crate::model::RunFormat {
+                bold: false,
+                italic: false,
+                underline: true,
+            },
+        ),
+    ];
+    for (needle, format) in styles {
+        if let Some((start, end)) = char_span(body, needle) {
+            runs.push(crate::model::FormatRun { start, end, format });
+        }
+    }
+    runs
+}
+
+/// The character offsets of the first `needle`, because formats count chars.
+fn char_span(body: &str, needle: &str) -> Option<(usize, usize)> {
+    let byte = body.find(needle)?;
+    let start = body[..byte].chars().count();
+    Some((start, start + needle.chars().count()))
 }

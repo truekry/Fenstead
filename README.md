@@ -1,6 +1,6 @@
 # Folio – Story Studio
 
-![Version](https://img.shields.io/badge/version-0.3.0-blue)
+![Version](https://img.shields.io/badge/version-0.4.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
@@ -28,30 +28,35 @@ The app needs no account and no cloud. It talks to any OpenAI-compatible API –
 a local model on your home network as well as a remote service. With no
 endpoint configured, a demo writer steps in so you can try everything.
 
-**Status:** version 0.3.0 – an early but usable release. The library and all
+**Status:** version 0.4.0 – an early but usable release. The library and all
 features are in place, and changes are saved automatically.
 
-## What is new in 0.3.0
+## What is new in 0.4.0
 
-0.3.0 is the first public release since 0.2.4 and gathers the rounds 0.2.5–0.2.9.
-It adds two export formats and the editing tools the chapter was missing.
+0.4.0 adds whole-chapter generation. Folio plans the chapter with the AI, then
+writes it block by block until it reaches its ending.
 
-- **Word and EPUB export.** Beside the PDF, Folio writes one `.docx` with a
-  title page, a contents page and every chapter as Heading 1, or one `.epub`
-  with a title page, a contents page and one chapter per XHTML file. The
-  contents is written during export, so it opens filled in; page numbers stay
-  with Word, OpenOffice or the reader.
-- **Find and replace across the book.** Search a chapter or the whole book,
-  replace step by step or everywhere, with word counts and a right-click menu.
-- **Formatting in the chapter.** Bold, italic, underline and list markers, kept
-  through editing and carried into the PDF and Word export.
-- **A font choice that applies to the book**, in every look.
+- **One chapter on request.** Choose a title (or let the AI suggest one), an
+  approximate length from 2,000 to 12,000 words, and optional steering. The
+  premise, the recent chapter summaries and the lorebook travel with it.
+- **Planned, not improvised.** The plan names the title, the ending the chapter
+  works toward, and one beat per block. Only then does Folio write: opening,
+  escalation, and a short aftermath that lands the ending.
+- **Missing summaries are offered first.** If a chapter in the recent window has
+  no summary, Folio asks whether to write them before starting.
+- **Controlled while it runs.** Stop keeps the finished blocks, Retry continues
+  at the next block, Delete removes the empty chapter and returns to the window.
+  Blocks end on complete sentences; a chapter is at least 2,000 words and a
+  block at least 1,000.
 
 ## Features
 
 - **Drafts you control.** Continue writes into a coloured draft below the
   chapter; only **Accept** changes the manuscript. **Delete**, **Retry** and
   **Stop** sit right beside it.
+- **A whole chapter, planned then written.** Generate chapter builds a new
+  chapter from the story bible, the recent summaries and the lorebook, one block
+  at a time. The ending is planned before the first sentence is written.
 - **Steering and selective rewrites.** Tell the partner where the next passage
   should go — a storm, a confession, a quieter scene — or leave it empty and let
   the model decide. Select a passage and Rewrite or Elaborate replaces only
@@ -131,7 +136,7 @@ cd app
 cargo test
 ```
 
-339 tests in total: 325 pass on any machine, 14 are ignored and run against a
+375 tests in total: 361 pass on any machine, 14 are ignored and run against a
 real OpenAI-compatible endpoint via `FOLIO_LAN_URL`, and 0 fail. The ignored
 tests are integration tests that need a real OpenAI-compatible endpoint or a
 local test setup; they are marked `#[ignore]` so the normal run stays offline
@@ -209,6 +214,10 @@ place.
 | --- | --- |
 | ![Draft](app/shots/draft-paper.png) | ![Summary](app/shots/summary-paper.png) |
 
+| Chapter generation | Missing summaries |
+| --- | --- |
+| ![Generate chapter](app/shots/generate-paper.png) | ![Missing summaries](app/shots/missing-summaries-paper.png) |
+
 | Prompt layouts | Lore proposal |
 | --- | --- |
 | ![Prompt layouts](app/shots/prompt-layout-paper.png) | ![Lore](app/shots/lore-proposal-paper.png) |
@@ -223,8 +232,8 @@ place.
 
 More images are in `app/shots/`, among them `settings-paper.png`,
 `prompts-paper.png`, `prompt-layout-paper.png`, `lore-paper.png`,
-`export-paper.png`, `trash-paper.png`, `proofread-paper.png` and
-`steering-paper.png`.
+`export-paper.png`, `trash-paper.png`, `proofread-paper.png`,
+`generate-paper.png` and `steering-paper.png`.
 
 ## Origin and authors
 
@@ -246,3 +255,4 @@ be able to do so with the full picture.
 ## License
 
 MIT – see [`LICENSE`](LICENSE).
+

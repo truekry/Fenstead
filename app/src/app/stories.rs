@@ -110,6 +110,7 @@ impl FolioApp {
             self.draft_live = None;
             self.draft_error = None;
         }
+        clear_generation_for(&mut self.gen_run, &story_id, "");
         if self
             .chapter_editor
             .as_ref()
@@ -182,6 +183,7 @@ impl FolioApp {
             self.draft_live = None;
             self.draft_error = None;
         }
+        clear_generation_for(&mut self.gen_run, &story_id, &chapter_id);
         if self
             .chapter_editor
             .as_ref()

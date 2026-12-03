@@ -72,9 +72,9 @@ fn the_block_size_is_a_setting_and_blocks_end_at_sentences() {
     let mut settings = AiSettings::default();
     assert_eq!(summary_block_size(&settings), SUMMARY_BLOCK_WORDS);
 
-    settings.summary_block_size = 300;
-    assert_eq!(summary_block_size(&settings), 300);
-    let body = (0..1000)
+    settings.summary_block_size = 1000;
+    assert_eq!(summary_block_size(&settings), 1000);
+    let body = (0..2500)
         .map(|index| format!("Sentence {index}."))
         .collect::<Vec<_>>()
         .join(" ");
@@ -87,7 +87,7 @@ fn the_block_size_is_a_setting_and_blocks_end_at_sentences() {
             "a block ended in the middle of a sentence: {text:?}"
         );
         assert!(
-            words(text) <= 300,
+            words(text) <= 1000,
             "block is over the limit: {}",
             words(text)
         );
@@ -106,17 +106,17 @@ fn the_block_size_is_a_setting_and_blocks_end_at_sentences() {
 
 #[test]
 fn a_sentence_longer_than_the_limit_is_not_cut() {
-    // One 401-word sentence, then two short ones. The limit is 300, but the
+    // One 1,201-word sentence, then two short ones. The limit is 1000, but the
     // long sentence must stay whole.
-    let body = format!("{}end. Short one. Next sentence.", "word ".repeat(400));
-    let blocks = summary_blocks(&body, 300);
+    let body = format!("{}end. Short one. Next sentence.", "word ".repeat(1200));
+    let blocks = summary_blocks(&body, 1000);
     assert_eq!(blocks.len(), 2, "blocks were {blocks:?}");
     let first = body[blocks[0].clone()].trim_end();
     assert!(
         first.ends_with("end."),
         "cut inside the sentence: {first:?}"
     );
-    assert_eq!(words(first), 401);
+    assert_eq!(words(first), 1201);
     assert_eq!(
         body[blocks[1].clone()].trim_end(),
         "Short one. Next sentence."

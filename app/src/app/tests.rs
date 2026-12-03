@@ -1294,3 +1294,230 @@ fn export_targets_for_epub_end_with_epub() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn generated_run() -> GenChapterRun {
+    GenChapterRun {
+        story_id: "S1".to_string(),
+        chapter_id: "S1-004".to_string(),
+        title: "Chapter 4".to_string(),
+        title_given: false,
+        ending: "The decision lands and the scene settles.".to_string(),
+        words: 2000,
+        steering: String::new(),
+        blocks: vec!["1. One.".to_string(), "2. Two.".to_string()],
+        next: 0,
+        text: String::new(),
+        planned_blocks: 2,
+        closed: false,
+    }
+}
+
+/// A job without a worker: enough to decide whether a new run may start.
+fn running_job() -> Job {
+    let (_tx, rx) = mpsc::channel();
+    Job {
+        kind: JobKind::Action(Action::Continue),
+        story_id: String::new(),
+        chapter_id: String::new(),
+        stream: StreamFold::default(),
+        rx,
+        cancel: Arc::new(AtomicBool::new(false)),
+        _started: Instant::now(),
+    }
+}
+
+#[test]
+fn starting_a_generation_creates_an_empty_chapter_and_a_draft() {
+    let mut story = Library::sample().stories[0].clone();
+    story.next_chapter = 4;
+    let chapter = new_generated_chapter(&story, "Chapter 4");
+    assert_eq!(chapter.key, crate::model::chapter_key(&story.key, 4));
+    assert_eq!(chapter.title, "Chapter 4");
+    assert!(chapter.body.is_empty());
+    assert!(chapter.summary.is_empty());
+    assert!(chapter.chat.is_empty());
+    assert!(chapter.formats.is_empty());
+
+    let draft = generated_draft("", false);
+    assert_eq!(draft.action, "generate");
+    assert!(draft.text.is_empty());
+    assert_eq!(draft.base_hash, crate::model::content_hash(""));
+    assert!(!draft.stopped);
+}
+
+#[test]
+fn a_given_title_survives_the_plan() {
+    assert_eq!(
+        resolve_generated_title("The Salt Road", Some("A Turning Point"), "Chapter 4"),
+        "The Salt Road"
+    );
+    // Whitespace around the typed title is trimmed, not treated as empty.
+    assert_eq!(
+        resolve_generated_title("  The Salt Road  ", None, "Chapter 4"),
+        "The Salt Road"
+    );
+}
+
+#[test]
+fn an_empty_title_is_taken_from_the_plan() {
+    assert_eq!(
+        resolve_generated_title("   ", Some("  A Turning Point "), "Chapter 4"),
+        "A Turning Point"
+    );
+}
+
+#[test]
+fn an_empty_title_without_a_plan_title_stays_chapter_n() {
+    assert_eq!(resolve_generated_title("", None, "Chapter 4"), "Chapter 4");
+    assert_eq!(
+        resolve_generated_title(" \n ", Some("   "), "Chapter 4"),
+        "Chapter 4"
+    );
+}
+
+#[test]
+fn accepting_a_generated_chapter_fills_its_body() {
+    let story = Library::sample().stories[0].clone();
+    let mut chapter = new_generated_chapter(&story, "Chapter 4");
+    chapter.draft = Some(generated_draft("First block.\n\nSecond block.", true));
+    let draft = chapter.draft.take().expect("the generated draft");
+    assert_eq!(
+        apply_draft(&draft, &chapter.body).expect("a draft against the empty body"),
+        "First block.\n\nSecond block."
+    );
+    accept_into(&mut chapter, &draft).expect("accept the generated chapter");
+    assert_eq!(chapter.body, "First block.\n\nSecond block.");
+    assert!(chapter.draft.is_none(), "a second click finds nothing");
+}
+
+#[test]
+fn stopping_a_generation_keeps_the_finished_blocks() {
+    let first = append_generated_block("", "First block.");
+    let finished = append_generated_block(&first, "Second block.");
+    let draft = generated_draft(&finished, true);
+    assert!(draft.text.contains("First block."));
+    assert!(draft.text.contains("Second block."));
+    assert!(draft.text.contains("\n\n"));
+    assert!(draft.stopped);
+    // A stopped draft is still against the empty body, so Accept can use it.
+    assert!(apply_draft(&draft, "").is_ok());
+}
+
+#[test]
+fn deleting_the_chapter_cancels_the_generation() {
+    let mut run = Some(generated_run());
+    assert!(!clear_generation_for(&mut run, "other", "S1-004"));
+    assert!(run.is_some(), "another chapter's run stays");
+    assert!(!clear_generation_for(&mut run, "S1", "other"));
+    assert!(run.is_some());
+    assert!(clear_generation_for(&mut run, "S1", "S1-004"));
+    assert!(run.is_none(), "the deleted chapter's run is gone");
+
+    let mut run = Some(generated_run());
+    assert!(clear_generation_for(&mut run, "S1", ""));
+    assert!(run.is_none(), "story deletion clears every one of its runs");
+}
+
+#[test]
+fn deleting_a_generated_draft_removes_only_an_empty_chapter() {
+    let mut story = Library::sample().stories[0].clone();
+    let mut chapter = story.chapters[0].clone();
+    chapter.key = "SAMPLE-099".to_string();
+    chapter.body.clear();
+    chapter.summary.clear();
+    story.chapters.push(chapter);
+    let len = story.chapters.len();
+    assert!(remove_empty_generated_chapter(&mut story, "SAMPLE-099"));
+    assert_eq!(story.chapters.len(), len - 1);
+    assert!(story.open_chapter < story.chapters.len());
+
+    // A chapter with text is kept: never destroy typed prose.
+    let mut chapter = story.chapters[0].clone();
+    chapter.key = "SAMPLE-100".to_string();
+    story.chapters.push(chapter);
+    assert!(!remove_empty_generated_chapter(&mut story, "SAMPLE-100"));
+    assert_eq!(story.chapters.len(), len);
+    assert!(!remove_empty_generated_chapter(&mut story, "missing"));
+}
+
+#[test]
+fn generation_is_blocked_while_another_job_runs() {
+    let job = running_job();
+    assert!(generation_is_blocked(Some(&job)));
+    assert!(!generation_is_blocked(None));
+}
+
+#[test]
+fn the_generation_writes_content_then_one_closing_block() {
+    // Planned content done, still short: another content block.
+    assert_eq!(
+        next_generation_step(false, 2, 2, 2000, 1100, 2),
+        NextBlock::Content(2)
+    );
+    // Content done and close to the target: the closing block comes next.
+    assert_eq!(
+        next_generation_step(false, 2, 2, 2000, 1800, 2),
+        NextBlock::Closing
+    );
+    // Once the closing block is written, the chapter is done.
+    assert_eq!(
+        next_generation_step(true, 3, 3, 2000, 1900, 2),
+        NextBlock::Done
+    );
+}
+
+#[test]
+fn missing_summaries_lists_only_chapters_in_the_recent_window() {
+    let library = Library::sample();
+    let story = &library.stories[0];
+    // The sample's last chapter has no summary yet.
+    let missing = missing_recent_summaries(story, 3);
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0], story.chapters[2].key);
+
+    let mut filled = story.clone();
+    filled.chapters[2].summary = "Filled in.".to_string();
+    assert!(missing_recent_summaries(&filled, 3).is_empty());
+}
+
+#[test]
+fn every_plan_gets_a_closing_beat() {
+    let mut beats = vec!["1. One.".to_string(), "2. Two.".to_string()];
+    add_closing_beat(&mut beats);
+    assert_eq!(beats.len(), 3);
+    assert_eq!(
+        beats[2],
+        "3. Aftermath: the consequence lands; nothing new begins."
+    );
+}
+
+#[test]
+fn a_short_block_continues_instead_of_ending_the_chapter() {
+    // 1100 of 2000 words after the planned blocks: keep writing.
+    assert!(needs_another_block(2000, 1100, 2, 2));
+    assert!(needs_another_block(2000, 900, 1, 2));
+    // Within 15% of the target is close enough.
+    assert!(!needs_another_block(2000, 1750, 2, 2));
+    // The extra blocks are capped.
+    assert!(!needs_another_block(2000, 1000, 8, 2));
+}
+
+#[test]
+fn draft_text_while_writing_keeps_finished_blocks() {
+    assert_eq!(
+        draft_text_while_writing("", "Second block."),
+        "Second block."
+    );
+    assert_eq!(
+        draft_text_while_writing(" \n ", "Second block."),
+        "Second block."
+    );
+    let growing = draft_text_while_writing("First block.\n", "Se");
+    assert_eq!(growing, "First block.\n\nSe");
+    assert!(growing.contains("First block."));
+    let growing = draft_text_while_writing("First block.\n\n", "Second block.  ");
+    assert_eq!(
+        growing, "First block.\n\nSecond block.  ",
+        "the streaming text must not be trimmed while it grows"
+    );
+}

@@ -167,6 +167,11 @@ impl FolioApp {
                     None => "Proofreading…".to_string(),
                 }
             }
+            Some(JobKind::GenerateChapter { .. }) => match &self.gen_run {
+                Some(run) if run.blocks.is_empty() => "Planning the chapter…".to_string(),
+                Some(run) => format!("Writing block {}/{}…", run.next + 1, run.blocks.len()),
+                None => "Writing the chapter…".to_string(),
+            },
             None => String::new(),
         };
         let mut do_copy: Option<String> = None;

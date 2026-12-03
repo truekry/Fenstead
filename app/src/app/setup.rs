@@ -49,6 +49,14 @@ fn requested_debug_view(_screenshot_mode: bool) -> String {
     String::new()
 }
 
+/// `FOLIO_STORY=2` picks the second story, `FOLIO_CHAPTER=3` the third
+/// chapter. Only read while drawing a screenshot.
+#[cfg(debug_assertions)]
+fn screenshot_index(name: &str) -> Option<usize> {
+    let value: usize = std::env::var(name).ok()?.trim().parse().ok()?;
+    Some(value.max(1) - 1)
+}
+
 impl FolioApp {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> Self {
         let shot = screenshot.map(|path| Shot {
@@ -58,7 +66,7 @@ impl FolioApp {
         });
         crate::crash::note("startup");
         let screenshot_mode = shot.is_some();
-        let (library, store, load_report) = if shot.is_some() {
+        let (mut library, store, load_report) = if shot.is_some() {
             // A screenshot may use the local test bench read-only: set
             // FOLIO_DATA_DIR. Without it the built-in sample keeps the check
             // stable and independent of the author's library.
@@ -101,6 +109,18 @@ impl FolioApp {
         };
         // The look and the writing face can only be read once the library is
         // open. Both happen before the first frame, so nothing flashes.
+        #[cfg(debug_assertions)]
+        if screenshot_mode {
+            // Navigate like a click would: a story, then a chapter.
+            if let Some(index) = screenshot_index("FOLIO_STORY") {
+                library.active_story = index.min(library.stories.len().saturating_sub(1));
+            }
+            if let Some(index) = screenshot_index("FOLIO_CHAPTER") {
+                if let Some(story) = library.stories.get_mut(library.active_story) {
+                    story.open_chapter = index.min(story.chapters.len().saturating_sub(1));
+                }
+            }
+        }
         let writing = std::path::PathBuf::from(&library.writing_font);
         let writing = if writing.is_file() {
             Some(writing.as_path())
@@ -125,7 +145,6 @@ impl FolioApp {
             .and_then(|value| value.trim().parse::<f32>().ok())
             .filter(|width| (DESK_MIN_WIDTH..=DESK_MAX_WIDTH).contains(width))
             .unwrap_or(378.0);
-        let mut library = library;
         if debug_view == "empty" {
             library.stories.clear();
         } else if debug_view == "no-chapters" {
@@ -325,6 +344,13 @@ impl FolioApp {
             pending_selection: None,
             editor_selection: None,
             editor_pending_format: None,
+            gen_run: None,
+            generate_open: false,
+            generate_title: String::new(),
+            generate_words: 2000,
+            generate_steering: String::new(),
+            generate_missing: Vec::new(),
+            generate_after_summaries: false,
             draft_live: None,
             draft_error: None,
             draft_follow: true,
@@ -875,6 +901,100 @@ opens the garden gate instead."
                     ));
                     app.export_written = Some(dir);
                 }
+            }
+        }
+        if debug_view == "generate-chapter" {
+            app.generate_title = "The Ninth Tide".to_string();
+            app.generate_words = 2400;
+            app.generate_steering = "Mira opens the salt room before the tide turns.".to_string();
+            app.generate_open = true;
+        }
+        if debug_view == "generate-missing" {
+            app.generate_title = "The Salt Key".to_string();
+            app.generate_words = 2000;
+            app.generate_steering = "Mira opens the salt room.".to_string();
+            app.generate_missing = app.missing_summaries();
+        }
+        if debug_view == "generate-missing-flow" {
+            // Missing summaries, then the real summary queue in demo mode, then
+            // the generation it was waiting for.
+            app.library.settings.base_url.clear();
+            app.library.settings.api_key.clear();
+            app.library.settings.model.clear();
+            app.generate_title = "The Salt Key".to_string();
+            app.generate_words = 2000;
+            app.generate_steering = "Mira opens the salt room.".to_string();
+            app.generate_missing = app.missing_summaries();
+            app.summarize_before_generation();
+        }
+        if debug_view == "generate-running" {
+            // An empty new chapter, so the seeded draft is visible without
+            // scrolling through a full chapter.
+            let story_id = app.story_id();
+            let title = "The Salt Key".to_string();
+            let open = app
+                .library
+                .story(&story_id)
+                .map(|story| generate::new_generated_chapter(story, &title));
+            if let Some(chapter) = open {
+                let chapter_id = chapter.key.clone();
+                let text = "The key turned twice before the door gave way. Mira held her breath and listened to the house settle around her, board by board.\n\nOn the table lay the map her mother had drawn, its ink still dark where the salt had not reached. The island on it was not on any tide.";
+                if let Some(story) = app.library.story_mut(&story_id) {
+                    story.chapters.push(chapter);
+                    story.next_chapter = story.next_chapter.max(1).saturating_add(1);
+                    story.open_chapter = story.chapters.len() - 1;
+                    app.active_chapter = story.open_chapter;
+                }
+                if let Some(chapter) = app
+                    .library
+                    .story_mut(&story_id)
+                    .and_then(|story| story.chapter_mut(&chapter_id))
+                {
+                    chapter.draft = Some(generate::generated_draft(text, true));
+                }
+                app.gen_run = Some(GenChapterRun {
+                    story_id,
+                    chapter_id,
+                    title,
+                    title_given: false,
+                    ending: "Mira decides to follow the map before the tide returns.".to_string(),
+                    words: 2400,
+                    steering: String::new(),
+                    blocks: vec![
+                        "1. Open the salt room.".to_string(),
+                        "2. Find the map.".to_string(),
+                        "3. Turn the tide.".to_string(),
+                    ],
+                    next: 1,
+                    text: text.to_string(),
+                    planned_blocks: 3,
+                    closed: false,
+                });
+            }
+        }
+        if debug_view == "generate-demo" {
+            // Runs the real plan/block path with the offline writer.
+            app.library.settings.base_url.clear();
+            app.library.settings.api_key.clear();
+            app.library.settings.model.clear();
+            app.generate_title = "The Salt Key".to_string();
+            app.generate_words = 2000;
+            app.generate_steering = "Mira opens the salt room.".to_string();
+            app.start_chapter_generation();
+        }
+        if debug_view == "generate-deleted" {
+            // The same demo run, then Delete: the chapter must be gone and the
+            // window back with the last inputs.
+            app.library.settings.base_url.clear();
+            app.library.settings.api_key.clear();
+            app.library.settings.model.clear();
+            app.generate_title = "The Salt Key".to_string();
+            app.generate_words = 2000;
+            app.generate_steering = "Mira opens the salt room.".to_string();
+            app.start_chapter_generation();
+            if let Some(run) = app.gen_run.as_ref() {
+                let (story_id, chapter_id) = (run.story_id.clone(), run.chapter_id.clone());
+                app.discard_draft(story_id, chapter_id);
             }
         }
         // The lamp: a fixed answer while drawing a screenshot, a real question

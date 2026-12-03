@@ -1,10 +1,10 @@
-[package]
+﻿[package]
 name = "folio"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 authors = ["truekry", "DeepSeek V4.1 Flash"]
 license = "MIT"
-description = "Folio — a quiet desktop studio for writing stories with an AI partner"
+description = "Folio â€” a quiet desktop studio for writing stories with an AI partner"
 
 [dependencies]
 eframe = "0.32.3"
@@ -27,3 +27,4 @@ windows-sys = { version = "0.59", features = [
 
 [profile.release]
 opt-level = 2
+

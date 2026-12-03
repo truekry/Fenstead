@@ -169,11 +169,11 @@ pub(crate) fn prior_context(story: &Story, position: usize, window: usize) -> St
     out
 }
 
-fn story_block(story: &Story) -> String {
+pub(crate) fn story_block(story: &Story) -> String {
     format!("STORY: {}\n", story.title)
 }
 
-fn premise_block(story: &Story) -> Option<String> {
+pub(crate) fn premise_block(story: &Story) -> Option<String> {
     let premise = story.premise.trim();
     if premise.is_empty() {
         None
@@ -200,8 +200,10 @@ fn current_chapter_block(chapter: &Chapter, chapter_chars: usize) -> String {
     )
 }
 
-fn lorebook_block(story: &Story, chapter: &Chapter) -> Option<String> {
-    let mut entries: Vec<&LoreEntry> = story.lore_for_text(&chapter.body);
+/// The same lorebook block, selected from any text (a chapter body, or the
+/// title, steering and draft of a generated chapter).
+pub(crate) fn lorebook_for(story: &Story, text: &str) -> Option<String> {
+    let mut entries: Vec<&LoreEntry> = story.lore_for_text(text);
     if entries.len() < 6 {
         for entry in &story.lore {
             if !entries.iter().any(|e| e.key == entry.key) {
@@ -237,6 +239,10 @@ fn lorebook_block(story: &Story, chapter: &Chapter) -> Option<String> {
         ));
     }
     Some(out)
+}
+
+fn lorebook_block(story: &Story, chapter: &Chapter) -> Option<String> {
+    lorebook_for(story, &chapter.body)
 }
 
 #[cfg(test)]

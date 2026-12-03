@@ -487,6 +487,7 @@ impl FolioApp {
         })();
         match outcome {
             Ok(()) => {
+                clear_generation_for(&mut self.gen_run, &story_id, &chapter_id);
                 self.mark_dirty();
                 self.notify(
                     if replaces {
@@ -515,6 +516,15 @@ impl FolioApp {
 
     pub(crate) fn discard_draft(&mut self, story_id: String, chapter_id: String) {
         let mut had = false;
+        let mut generated = self.draft_live.as_ref().is_some_and(|live| {
+            live.story_id == story_id
+                && live.chapter_id == chapter_id
+                && live.draft.action == "generate"
+        });
+        let in_session = self
+            .gen_run
+            .as_ref()
+            .is_some_and(|run| run.story_id == story_id && run.chapter_id == chapter_id);
         if self
             .draft_live
             .as_ref()
@@ -539,7 +549,26 @@ impl FolioApp {
             .story_mut(&story_id)
             .and_then(|story| story.chapter_mut(&chapter_id))
         {
-            had |= chapter.draft.take().is_some();
+            if let Some(draft) = chapter.draft.take() {
+                generated |= draft.action == "generate";
+                had = true;
+            }
+        }
+        had |= clear_generation_for(&mut self.gen_run, &story_id, &chapter_id);
+        // A generated chapter only exists because of this draft: discard the
+        // chapter too, then offer the same inputs again.
+        if generated && self.remove_generated_chapter(&story_id, &chapter_id) {
+            self.mark_dirty();
+            if in_session {
+                self.generate_open = true;
+                self.notify(
+                    "Chapter removed. Your last inputs are still in the window.",
+                    false,
+                );
+            } else {
+                self.notify("Generated chapter removed.", false);
+            }
+            return;
         }
         if had {
             self.mark_dirty();
@@ -560,6 +589,12 @@ impl FolioApp {
                         .then(|| live.draft.action.clone())
                 })
             });
+        if matches!(action.as_deref(), Some("generate")) {
+            // A chapter run resumes from its next block; its plan and finished
+            // text are still there, so nothing is discarded first.
+            self.resume_generation();
+            return;
+        }
         let action = match action.as_deref() {
             Some("rewrite") => Action::Rewrite,
             Some("elaborate") => Action::Elaborate,
@@ -587,9 +622,19 @@ impl FolioApp {
         {
             chapter.draft = None;
         }
+        clear_generation_for(&mut self.gen_run, &story_id, &chapter_id);
     }
 
     pub(crate) fn stop_draft(&mut self, story_id: String, chapter_id: String) {
+        let generating = self.job.as_ref().is_some_and(|job| {
+            job.story_id == story_id
+                && job.chapter_id == chapter_id
+                && matches!(job.kind, JobKind::GenerateChapter { .. })
+        });
+        if generating {
+            self.cancel_generation();
+            return;
+        }
         let running = self.job.as_ref().is_some_and(|job| {
             job.story_id == story_id
                 && job.chapter_id == chapter_id

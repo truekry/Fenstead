@@ -57,6 +57,7 @@ impl FolioApp {
         let mut pick_story = None;
         let mut pick_chapter = None;
         let mut want_new_chapter = false;
+        let mut want_generate = false;
         let mut want_new_story = false;
         let mut story_menu: Option<(String, StoryMenu)> = None;
         let mut chapter_menu: Option<(String, ChapterMenu)> = None;
@@ -209,6 +210,9 @@ impl FolioApp {
                     if sidebar_action(ui, "+  New chapter").clicked() {
                         want_new_chapter = true;
                     }
+                    if sidebar_action(ui, "+  Generate chapter").clicked() {
+                        want_generate = true;
+                    }
 
                     ui.add_space(20.0);
                     ui.horizontal(|ui| {
@@ -256,6 +260,11 @@ impl FolioApp {
                 self.new_chapter_open = true;
                 self.new_chapter_title = format!("Chapter {}", story.chapters.len() + 1);
             }
+        }
+        if want_generate {
+            self.generate_title.clear();
+            self.generate_steering.clear();
+            self.generate_open = true;
         }
         if want_new_story {
             self.new_story_title.clear();

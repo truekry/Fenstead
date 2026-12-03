@@ -308,6 +308,7 @@ impl FolioApp {
         }
         self.summary_queue.clear();
         self.summary_batch = None;
+        self.generate_after_summaries = false;
         self.notify(format!("AI request failed: {error}"), true);
     }
 
@@ -315,6 +316,7 @@ impl FolioApp {
         self.summary_run = None;
         self.summary_queue.clear();
         self.summary_batch = None;
+        self.generate_after_summaries = false;
         self.notify(reason, true);
     }
 
@@ -390,6 +392,9 @@ impl FolioApp {
             )
         };
         self.notify(note, false);
+        if std::mem::take(&mut self.generate_after_summaries) {
+            self.begin_chapter_generation();
+        }
     }
 
     /// Progress for the summary card: how many chapters of the run are done.
@@ -458,6 +463,7 @@ impl FolioApp {
         crate::crash::note("stop summary batch");
         self.summary_queue.clear();
         self.summary_batch = None;
+        self.generate_after_summaries = false;
         let run = self.summary_run.take();
         if self
             .job

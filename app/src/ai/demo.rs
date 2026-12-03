@@ -111,6 +111,59 @@ pub fn demo_reply(
     }
 }
 
+/// An offline outline: neutral beats, and a title only when the author left
+/// the field empty.
+pub fn demo_plan(title_hint: Option<&str>, blocks: usize) -> String {
+    let defaults = [
+        "Open the scene where the chapter begins.",
+        "Let one small detail change the mood.",
+        "Force a choice that cannot be taken back.",
+        "Follow the consequence into the next scene.",
+        "Draw the threads toward a decision.",
+    ];
+    let blocks = blocks.clamp(1, 12);
+    let mut out = String::new();
+    if title_hint.map(str::trim).unwrap_or("").is_empty() {
+        out.push_str("TITLE: A Turning Point\n");
+    }
+    out.push_str("ENDING: The decision is made and the scene settles.\n");
+    for index in 0..blocks {
+        let beat = if index + 1 == blocks {
+            "Close on a turn the next block can continue."
+        } else {
+            defaults[index % defaults.len()]
+        };
+        out.push_str(&format!("{}. {beat}\n", index + 1));
+    }
+    out.trim_end().to_string()
+}
+
+/// Offline prose for one block, built from the story's own words and the plan.
+pub fn demo_chapter_block(story: &Story, plan: &[String], block: usize, words: u32) -> String {
+    let beat = plan
+        .get(block)
+        .map(|line| strip_marker(line))
+        .filter(|beat| !beat.is_empty())
+        .unwrap_or("the scene moves on");
+    let name = first_name(story);
+    let place = place_phrase(story);
+    let title = story.title.as_str();
+    let premise = if story.premise.trim().is_empty() {
+        format!("In {}, the story is only beginning.", story.title)
+    } else {
+        story.premise.trim().to_string()
+    };
+    let mut out = format!(
+        "There was nothing unusual about {place} at that hour. {name} had seen it in every weather, and still the small things mattered: boards that shifted underfoot, the smell of wet rope, the way a sound arrived twice when the walls were cold. The beat was plain enough — {beat} — but plain things are the ones that last.\n\n{premise}\n\n{name} did the sensible thing first, and it did not help. The room kept its own quiet, the kind that listens. Somewhere beyond it a door that had been closed for a long time was not quite still. {name} waited, counted the small sounds, and decided to go on rather than turn back. That was how it always began in {title}: not with an answer, but with the decision to keep looking.\n\nNothing about the next step was certain. The light held for a moment, then moved, and {name} followed it."
+    );
+    if words >= 1200 {
+        out.push_str(&format!(
+            "\n\n{place} gave no explanation. It simply went on being itself, patient and unlit, while the thing that had been waiting grew a little less willing to be ignored. {name} understood that much without wanting to. Understanding was not the same as being safe, and the difference was the whole of the story so far."
+        ));
+    }
+    out
+}
+
 #[allow(dead_code)]
 pub fn passage_or_last_paragraph(body: &str) -> String {
     if let Some(pos) = body.rfind("\n\n") {

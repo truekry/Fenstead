@@ -688,10 +688,12 @@ pub(crate) fn steering_bar(
 /// The highlighted block under the chapter text. It shows the draft as it is
 /// written and carries its own controls; the chapter itself never changes
 /// until Accept.
+#[allow(clippy::too_many_arguments)] // the draft block needs its whole state
 pub(crate) fn draft_block(
     ui: &mut Ui,
     draft: &Draft,
     streaming: bool,
+    progress: Option<&str>,
     error: Option<&str>,
     follow: bool,
     reveal: bool,
@@ -700,9 +702,14 @@ pub(crate) fn draft_block(
     let kind = match draft.action.as_str() {
         "rewrite" => "rewrite — replaces the selection",
         "elaborate" => "elaborate — replaces the selection",
+        "generate" => "generate — whole chapter",
         _ => "continue",
     };
     let words = draft.text.split_whitespace().count();
+    let count = match progress {
+        Some(progress) => format!("{progress} · {words} words"),
+        None => format!("{words} words"),
+    };
     let mut action = DraftAction::None;
     let frame = Frame::NONE
         .fill(C::draft_bg())
@@ -719,18 +726,14 @@ pub(crate) fn draft_block(
                     if streaming {
                         ui.spinner();
                     }
-                    ui.label(
-                        RichText::new(format!("{words} words"))
-                            .size(10.0)
-                            .color(C::muted()),
-                    );
+                    ui.label(RichText::new(count).size(10.0).color(C::muted()));
                 });
             });
             ui.add_space(4.0);
             if draft.text.trim().is_empty() {
                 ui.label(
                     RichText::new(if streaming {
-                        "Writing…"
+                        progress.unwrap_or("Writing.")
                     } else {
                         "Nothing came back."
                     })

@@ -28,10 +28,37 @@ impl FolioApp {
         }
         // The block under the chapter shows the text as it is written, so the
         // author sees the draft grow instead of waiting for the last token.
-        if matches!(&job.kind, JobKind::Action(action) if action.is_prose()) {
+        let mirror_draft = matches!(&job.kind, JobKind::Action(action) if action.is_prose())
+            || matches!(
+                &job.kind,
+                JobKind::GenerateChapter {
+                    step: GenerateStep::Block(_)
+                }
+            );
+        if mirror_draft {
+            let generating = matches!(
+                &job.kind,
+                JobKind::GenerateChapter {
+                    step: GenerateStep::Block(_)
+                }
+            );
+            // A generated block writes after the blocks already finished; prose
+            // drafts replace their text as before.
+            let finished = if generating {
+                self.gen_run.as_ref().and_then(|run| {
+                    (run.story_id == job.story_id && run.chapter_id == job.chapter_id)
+                        .then(|| run.text.clone())
+                })
+            } else {
+                None
+            };
             if let Some(live) = self.draft_live.as_mut() {
                 if live.story_id == job.story_id && live.chapter_id == job.chapter_id {
-                    live.draft.text.clone_from(&job.stream.text);
+                    if let Some(finished) = finished {
+                        live.draft.text = draft_text_while_writing(&finished, &job.stream.text);
+                    } else {
+                        live.draft.text.clone_from(&job.stream.text);
+                    }
                 }
             }
         }
@@ -49,6 +76,35 @@ impl FolioApp {
         };
         match result {
             Ok(text) => match job.kind.clone() {
+                JobKind::GenerateChapter { step } => {
+                    match step {
+                        GenerateStep::Plan => self.apply_plan_text(&text),
+                        GenerateStep::Block(_) => {
+                            if job.cancel.load(Ordering::Relaxed) {
+                                // The cancelled block never reaches the draft;
+                                // only the finished blocks stay under it.
+                                self.draft_live = None;
+                                if let Some(run) = self.gen_run.as_ref() {
+                                    let (story_id, chapter_id) =
+                                        (run.story_id.clone(), run.chapter_id.clone());
+                                    let finished = run.text.clone();
+                                    if let Some(draft) = self
+                                        .library
+                                        .story_mut(&story_id)
+                                        .and_then(|story| story.chapter_mut(&chapter_id))
+                                        .and_then(|chapter| chapter.draft.as_mut())
+                                    {
+                                        draft.text = finished;
+                                        draft.stopped = true;
+                                    }
+                                }
+                            } else {
+                                self.apply_block_text(&text);
+                            }
+                        }
+                    }
+                    ctx.request_repaint();
+                }
                 JobKind::Summary { step } => {
                     // A block updates the rolling summary; the merge pass
                     // stores the final text. The run decides which comes next.
@@ -245,6 +301,11 @@ impl FolioApp {
             Err(error) => {
                 if let JobKind::Summary { step } = job.kind {
                     self.summary_failed(step, error);
+                    ctx.request_repaint();
+                    return;
+                }
+                if let JobKind::GenerateChapter { .. } = job.kind {
+                    self.generation_failed(error);
                     ctx.request_repaint();
                     return;
                 }

@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 mod copy;
 mod drafts;
 mod export;
+mod generate;
 mod jobs;
 mod replace;
 mod setup;
@@ -60,6 +61,7 @@ mod testbench;
 // module can call them without repeating a long import list.
 pub(crate) use copy::*;
 pub(crate) use export::*;
+use generate::*;
 pub(crate) use jobs::*;
 pub(crate) use replace::*;
 pub(crate) use text::*;
@@ -168,6 +170,18 @@ enum JobKind {
     Proofread {
         base_hash: u64,
     },
+    /// One phase of a whole-chapter generation: the outline or a prose block.
+    GenerateChapter {
+        step: GenerateStep,
+    },
+}
+
+/// Which reply a chapter generation is waiting for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GenerateStep {
+    Plan,
+    /// Zero-based block number.
+    Block(usize),
 }
 
 /// One request in a block-wise summary: a block of the chapter, or the final
@@ -196,6 +210,30 @@ struct SummaryRun {
     base_hash: u64,
     /// How many times the current step has been tried.
     attempts: u8,
+}
+
+/// The outline and the finished blocks of the chapter being generated now.
+struct GenChapterRun {
+    story_id: String,
+    chapter_id: String,
+    /// The title on the chapter: given by the author or taken from the plan.
+    title: String,
+    /// True when the author typed a title; the plan must never overwrite it.
+    title_given: bool,
+    /// What the plan says is settled by the end of the chapter.
+    ending: String,
+    words: u32,
+    steering: String,
+    /// Numbered beats from the plan, without the closing beat.
+    blocks: Vec<String>,
+    /// Block to write next.
+    next: usize,
+    /// Finished blocks, already joined.
+    text: String,
+    /// How many blocks the plan asked for, before the reply arrived.
+    planned_blocks: usize,
+    /// True once the short aftermath block has been written or started.
+    closed: bool,
 }
 
 /// What the author picked from the right-click menu on a selection.
@@ -674,6 +712,18 @@ pub struct FolioApp {
     editor_selection: Option<Range<usize>>,
     /// B/I/U chosen with only a cursor active; applied to the next typed text.
     editor_pending_format: Option<RunFormat>,
+    /// The outline and finished blocks of a chapter generation, until Accept or Delete.
+    gen_run: Option<GenChapterRun>,
+    /// The small "Generate chapter" dialog.
+    generate_open: bool,
+    generate_title: String,
+    generate_words: u32,
+    generate_steering: String,
+    /// Chapters in the recent window without a summary, when the author has to
+    /// decide whether to write them first.
+    generate_missing: Vec<String>,
+    /// True while summaries run because a generation waits for them.
+    generate_after_summaries: bool,
     /// The prose draft currently being written, if any.
     draft_live: Option<LiveDraft>,
     /// Why the last live draft failed; shown inside its block.

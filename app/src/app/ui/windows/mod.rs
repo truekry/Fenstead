@@ -6,6 +6,7 @@ mod chapter_editor;
 mod confirm;
 mod export;
 mod find;
+mod generate_chapter;
 mod lore;
 mod prompts;
 mod settings;
@@ -17,6 +18,8 @@ impl FolioApp {
         self.story_editor_window(ctx);
         self.new_story_window(ctx);
         self.new_chapter_window(ctx);
+        self.generate_chapter_window(ctx);
+        self.generate_missing_window(ctx);
         self.chapter_editor_window(ctx);
         self.lore_editor_window(ctx);
         self.lore_proposal_window(ctx);
