@@ -3,14 +3,14 @@
 use super::*;
 
 /// Where an export goes when the author has not picked a folder yet:
-/// Documents\Folio, so the files are easy to find afterwards.
+/// Documents\Fenstead, so the files are easy to find afterwards.
 pub fn default_export_dir() -> PathBuf {
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let documents = PathBuf::from(&profile).join("Documents");
         if documents.is_dir() {
-            return documents.join("Folio");
+            return documents.join("Fenstead");
         }
-        return PathBuf::from(profile).join("Folio");
+        return PathBuf::from(profile).join("Fenstead");
     }
     data_dir().join("exports")
 }
@@ -148,9 +148,19 @@ pub fn chapter_targets(name: &str, story: &Story, dir: &Path) -> Vec<PathBuf> {
 
 /// The whole story as one PDF, written into `dir` under `name`.
 pub fn export_pdf(story: &Story, name: &str, dir: &Path) -> Result<PathBuf, String> {
+    export_pdf_with_cover(story, name, dir, None)
+}
+
+/// The whole story as one PDF, with an optional JPEG cover as the first page.
+pub fn export_pdf_with_cover(
+    story: &Story,
+    name: &str,
+    dir: &Path,
+    cover: Option<&[u8]>,
+) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder: {e}"))?;
     let path = pdf_target(name, dir);
-    fs::write(&path, crate::pdf::story_pdf(story))
+    fs::write(&path, crate::pdf::story_pdf_with_cover(story, cover))
         .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(path)
 }
@@ -170,10 +180,21 @@ pub fn export_docx(story: &Story, name: &str, dir: &Path) -> Result<PathBuf, Str
 
 /// The whole story as one EPUB book, written into `dir` under `name`.
 pub fn export_epub(story: &Story, name: &str, dir: &Path) -> Result<PathBuf, String> {
+    export_epub_with_cover(story, name, dir, None)
+}
+
+/// The whole story as one EPUB book, with an optional JPEG cover as the first
+/// page and the package's cover image.
+pub fn export_epub_with_cover(
+    story: &Story,
+    name: &str,
+    dir: &Path,
+    cover: Option<&[u8]>,
+) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("Could not create the folder: {e}"))?;
     let path = epub_target(name, dir);
     let mut zip = ZipWriter::new();
-    for (part_name, bytes) in epub_parts(story) {
+    for (part_name, bytes) in epub_parts_with_cover(story, cover) {
         zip.add(part_name.as_str(), &bytes);
     }
     fs::write(&path, zip.finish())

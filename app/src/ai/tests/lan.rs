@@ -181,6 +181,8 @@ fn the_lan_block_summary_pipeline_returns_one_text() {
             index,
             blocks.len(),
             &settings,
+            None,
+            &[],
         );
         let mut reply = stream_with_target(
             &settings,
@@ -217,15 +219,15 @@ fn the_lan_block_summary_pipeline_returns_one_text() {
     }
 
     let combined = parts.join("\n\n");
-    let merge_words = summary_merge_words(&settings);
-    let prompt = summary_merge_prompt(&combined, merge_words);
+    let (merge_min, merge_max) = summary_range(body.split_whitespace().count(), &settings);
+    let prompt = summary_merge_prompt(&combined, merge_min, merge_max);
     let mut reply = stream_with_target(
         &settings,
         &prompt,
         &[],
         "",
         None,
-        merge_words,
+        merge_max,
         true,
         &cancel,
         &mut |_: &str| {},
@@ -241,7 +243,7 @@ fn the_lan_block_summary_pipeline_returns_one_text() {
             &[],
             "",
             None,
-            merge_words,
+            merge_max,
             true,
             &cancel,
             &mut |_: &str| {},
@@ -273,7 +275,7 @@ fn the_lan_summary_respects_the_word_target() {
         return;
     };
     let passage = body.trim();
-    let prompt = summary_block_prompt(story, chapter, passage, 0, 1, &settings);
+    let prompt = summary_block_prompt(story, chapter, passage, 0, 1, &settings, None, &[]);
     let reply = request_with_target(&settings, &prompt, &[], "", 90).expect("summary reply");
     let (text, _) = complete_summary(&reply);
     let raw_words = text.split_whitespace().count();
@@ -346,22 +348,22 @@ fn the_lan_merge_stays_near_its_target() {
         .take(8)
         .collect();
     let combined = parts.join("\n\n");
-    let target = DEFAULT_SUMMARY_MERGE_WORDS;
-    let prompt = summary_merge_prompt(&combined, target);
-    let reply = request_with_target(&settings, &prompt, &[], "", target).expect("merge reply");
+    let (min_words, max_words) = summary_range(combined.split_whitespace().count(), &settings);
+    let prompt = summary_merge_prompt(&combined, min_words, max_words);
+    let reply = request_with_target(&settings, &prompt, &[], "", max_words).expect("merge reply");
     let (text, _) = complete_summary(&reply);
-    let (trimmed, changed) = trim_to_target(&text, target);
+    let (trimmed, changed) = trim_to_target(&text, max_words);
     let words = trimmed.split_whitespace().count();
     println!(
-        "combined: {} words; merge raw: {} words; trimmed: {words} words (changed: {changed})",
+        "combined: {} words; range {min_words}..{max_words}; merge raw: {} words; trimmed: {words} words (changed: {changed})",
         combined.split_whitespace().count(),
         text.split_whitespace().count()
     );
     println!("MERGED: {trimmed}");
     assert!(words > 0, "the merge was empty: {reply}");
     assert!(
-        words <= target as usize + target as usize / 5,
-        "a {target}-word target must land within +20%, got {words}"
+        words <= max_words as usize + max_words as usize / 5,
+        "a {max_words}-word ceiling must land within +20%, got {words}"
     );
 }
 

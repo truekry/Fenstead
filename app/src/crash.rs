@@ -1,8 +1,8 @@
-//! What Folio leaves behind when something goes wrong.
+//! What Fenstead leaves behind when something goes wrong.
 //!
 //! A release build has no console, so a panic would close the window without a
 //! word. This module installs a panic hook that appends the message, the
-//! location and a backtrace to `folio-crash.log` in the data folder, plus the
+//! location and a backtrace to `fenstead-crash.log` in the data folder, plus the
 //! last few actions that led there. No settings, no keys and no chapter text
 //! are written.
 
@@ -34,7 +34,7 @@ pub fn note(action: impl AsRef<str>) {
 /// Install the panic hook. Call once, before the window opens. The previous
 /// hook still runs, so a debug build keeps printing to stderr.
 pub fn install(data_dir: &Path) {
-    let log = data_dir.join("folio-crash.log");
+    let log = data_dir.join("fenstead-crash.log");
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let report = report(info);
@@ -48,7 +48,7 @@ pub fn install(data_dir: &Path) {
 
 fn report(info: &std::panic::PanicHookInfo<'_>) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "\n===== Folio panic =====");
+    let _ = writeln!(out, "\n===== Fenstead panic =====");
     let _ = writeln!(out, "when:   {}", timestamp());
     let thread = std::thread::current();
     let name = thread.name().unwrap_or("unnamed");
@@ -108,16 +108,19 @@ fn timestamp() -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let secs = now.as_secs();
-    let millis = now.subsec_millis();
-    // UTC, to avoid a dependency just for a local-time conversion.
+    format!("{}.{:03}Z", utc_stamp(now.as_secs()), now.subsec_millis())
+}
+
+/// A Unix time as `YYYY-MM-DD HH:MM:SS`. UTC, to avoid a dependency just for a
+/// local-time conversion. Used by the crash log and the About window.
+pub(crate) fn utc_stamp(secs: u64) -> String {
     let days = secs / 86_400;
     let day_secs = secs % 86_400;
     let (year, month, day) = civil_from_days(days as i64);
     let hour = day_secs / 3_600;
     let minute = (day_secs % 3_600) / 60;
     let second = day_secs % 60;
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
 }
 
 /// Howard Hinnant's `civil_from_days`, the usual way to turn a Unix day count
@@ -144,6 +147,8 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_000), (2022, 1, 8));
         assert_eq!(civil_from_days(20_000), (2024, 10, 4));
+        assert_eq!(utc_stamp(0), "1970-01-01 00:00:00");
+        assert_eq!(utc_stamp(1_725_000_000), "2024-08-30 06:40:00");
     }
 
     #[test]

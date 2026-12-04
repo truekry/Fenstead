@@ -4,19 +4,15 @@ use super::*;
 
 mod chapter_editor;
 mod confirm;
-mod export;
 mod find;
 mod generate_chapter;
 mod lore;
 mod prompts;
-mod settings;
 mod story_editor;
 mod trash;
 
 impl FolioApp {
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
-        self.story_editor_window(ctx);
-        self.new_story_window(ctx);
         self.new_chapter_window(ctx);
         self.generate_chapter_window(ctx);
         self.generate_missing_window(ctx);
@@ -80,7 +76,7 @@ impl FolioApp {
                                         "Put the previous chapter text back"
                                     }
                                     _ => {
-                                        "Put it back — it stays available in Deleted until Folio closes"
+                                        "Put it back — it stays available in Deleted until Fenstead closes"
                                     }
                                 })
                                 .clicked()

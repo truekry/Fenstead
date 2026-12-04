@@ -38,6 +38,25 @@ pub(crate) fn confirm_width(screen_width: f32) -> f32 {
     room.min(460.0).min((screen_width - 48.0).max(200.0))
 }
 
+/// The orange F mark, drawn the same way in the top bar and the About window.
+/// The .exe icon is the same shape, so there is no image to load.
+pub(crate) fn brand_mark(ui: &mut Ui, size: f32, sense: Sense) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::same((size * 0.28).round() as u8),
+        theme::BRAND_ORANGE,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "F",
+        theme::brand_id(size * 0.625),
+        Color32::WHITE,
+    );
+    response
+}
+
 /// Which of the two layouts a card edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LayoutKind {
@@ -65,11 +84,9 @@ impl LayoutKind {
     fn intro(self) -> &'static str {
         match self {
             LayoutKind::Writing => {
-                "Shapes Continue. Read top-left to bottom-right; drag a block onto another to move it. Rewrite and Elaborate use their own fixed context and ignore this layout."
+                "Order of blocks sent with Continue. Drag to reorder; click to switch a block off."
             }
-            LayoutKind::Chat => {
-                "Shapes the assistant's context for this chapter. Same gestures as above; the fixed action rules are always appended after these blocks."
-            }
+            LayoutKind::Chat => "Order of blocks sent with Chat.",
         }
     }
 
@@ -349,14 +366,18 @@ pub(crate) fn word_target(
     changed
 }
 
-/// The second summary target: the length of the one text the block summaries
-/// are merged into. Reset returns it to the built-in length.
+/// The second summary target: the range the block summaries are merged into.
+/// The floor keeps a short chapter readable; the share lets a long chapter grow.
 pub(crate) fn summary_merge_card(ui: &mut Ui, prompts: &mut PromptSettings) -> bool {
     let mut changed = false;
     let mut reset = false;
-    let mut words = prompts
-        .merge_words
-        .unwrap_or(ai::DEFAULT_SUMMARY_MERGE_WORDS);
+    let mut min = prompts
+        .summary_min_words
+        .unwrap_or(ai::DEFAULT_SUMMARY_MIN_WORDS);
+    let mut percent = prompts
+        .summary_max_percent
+        .unwrap_or(ai::DEFAULT_SUMMARY_MAX_PERCENT);
+    let edited = prompts.summary_min_words.is_some() || prompts.summary_max_percent.is_some();
     Frame::NONE
         .fill(C::card())
         .stroke(Stroke::new(1.0_f32, C::line()))
@@ -371,44 +392,59 @@ pub(crate) fn summary_merge_card(ui: &mut Ui, prompts: &mut PromptSettings) -> b
                         .strong()
                         .color(C::ink()),
                 );
-                if prompts.merge_words.is_some() {
+                if edited {
                     ui.label(RichText::new("edited").size(9.0).color(C::accent()));
                 }
             });
             ui.label(
                 RichText::new(
-                    "The block summaries are joined into one text at this length.",
+                    "The block summaries are joined into one text inside this range.",
                 )
                 .size(9.0)
                 .color(C::muted()),
             );
             ui.add_space(3.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("aim for").size(9.5).color(C::muted()));
+                ui.label(RichText::new("at least").size(9.5).color(C::muted()));
                 if word_target(
                     ui,
-                    "summary-merge",
-                    &mut words,
-                    0..=1200,
-                    "How many words the merged chapter summary should aim for. No limit lets it use the room the endpoint leaves.",
+                    "summary-merge-min",
+                    &mut min,
+                    ai::SUMMARY_MIN_WORDS_FLOOR..=ai::SUMMARY_MIN_WORDS_CEIL,
+                    "The summary never falls below this, even for a short chapter. Lowest setting is 100 words.",
+                ) {
+                    changed = true;
+                }
+                ui.label(RichText::new("words").size(9.5).color(C::muted()));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("at most").size(9.5).color(C::muted()));
+                if word_target(
+                    ui,
+                    "summary-merge-percent",
+                    &mut percent,
+                    ai::SUMMARY_MAX_PERCENT_FLOOR..=ai::SUMMARY_MAX_PERCENT_CEIL,
+                    "The summary may grow to this share of the chapter's words. A 6,000-word chapter at 5 % gets up to 300 words.",
                 ) {
                     changed = true;
                 }
                 ui.label(
-                    RichText::new(if words == 0 { "— no limit" } else { "words" })
+                    RichText::new("% of the chapter")
                         .size(9.5)
                         .color(C::muted()),
                 );
-                if prompts.merge_words.is_some() && ghost(ui, "Reset").clicked() {
+                if edited && ghost(ui, "Reset").clicked() {
                     reset = true;
                 }
             });
         });
     if reset {
-        prompts.merge_words = None;
+        prompts.summary_min_words = None;
+        prompts.summary_max_percent = None;
         changed = true;
     } else if changed {
-        prompts.merge_words = Some(words);
+        prompts.summary_min_words = Some(min);
+        prompts.summary_max_percent = Some(percent);
     }
     changed
 }
@@ -444,7 +480,7 @@ pub(crate) fn prompt_card(ui: &mut Ui, kind: ai::PromptKind, prompts: &mut Promp
                 let hint = if per_block {
                     "How many words each block summary should aim for. The whole-chapter target below sets the length of the merged text."
                 } else {
-                    "How many words the answer should aim for. No limit means Folio asks for no particular length and lets the reply use the room the endpoint gives it."
+                    "How many words the answer should aim for. No limit means Fenstead asks for no particular length and lets the reply use the room the endpoint gives it."
                 };
                 if word_target(ui, kind.label(), &mut words, kind.words_range(), hint) {
                     kind.slot_mut(prompts).words = Some(words);
@@ -465,11 +501,9 @@ pub(crate) fn prompt_card(ui: &mut Ui, kind: ai::PromptKind, prompts: &mut Promp
             ui.add_space(3.0);
             if per_block {
                 ui.label(
-                    RichText::new(
-                        "The chapter is summarized in blocks; this target applies to each block, not to the merged text below. The block size is set in Settings.",
-                    )
-                    .size(9.0)
-                    .color(C::muted()),
+                    RichText::new("The block size is in AI Settings.")
+                        .size(9.0)
+                        .color(C::muted()),
                 );
                 ui.add_space(2.0);
             }
@@ -624,7 +658,7 @@ pub(crate) fn steering_bar(
                 ui.label(caps("Steering", C::muted()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new("Leave empty and Folio decides.")
+                        RichText::new("Leave empty and Fenstead decides.")
                             .size(9.5)
                             .color(C::muted()),
                     );
@@ -787,30 +821,18 @@ pub(crate) fn draft_block(
     action
 }
 
-/// The little lamp under the chapter title: red for an unwritten summary,
-/// amber for one the chapter has outgrown or that stops mid-chapter, green for
-/// current — and green stays quiet, because a healthy chapter needs no words.
-pub(crate) fn summary_lamp(
-    summarized: bool,
-    stale: bool,
-    partial: bool,
-) -> (Color32, &'static str) {
-    if !summarized {
-        (C::red(), "No summary")
-    } else if partial {
-        (C::amber(), "Partial summary")
-    } else if stale {
-        (C::amber(), "Outdated summary")
-    } else {
-        (C::green(), "")
-    }
-}
-
 pub(crate) fn caps(text: &str, color: Color32) -> RichText {
     RichText::new(text.to_uppercase())
         .size(9.5)
         .strong()
         .color(color)
+}
+
+/// The same breathing room between two settings sections everywhere.
+pub(crate) fn section_gap(ui: &mut Ui) {
+    ui.add_space(14.0);
+    ui.separator();
+    ui.add_space(8.0);
 }
 
 /// Decide the lamp from the two answers that came back. A model named by the
@@ -940,18 +962,30 @@ pub(crate) fn menu_item(ui: &mut Ui, label: &str, danger: bool) -> Response {
 }
 
 pub(crate) fn primary(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        Button::new(
-            RichText::new(label)
-                .size(12.0)
-                .strong()
-                .color(Color32::WHITE),
-        )
-        .fill(C::accent())
-        .stroke(Stroke::NONE)
-        .corner_radius(theme::radius(8))
-        .min_size(Vec2::new(0.0, 32.0)),
+    // A button inherits its text alignment from the surrounding layout. In a
+    // right-to-left header that means bottom-right, which left the label low
+    // in the button. `add_sized` wraps the button in a centered layout, so the
+    // text is centered vertically and horizontally; the width is measured so
+    // the button still hugs its label.
+    let font = FontId::proportional(12.0);
+    let text_width = ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(label.to_owned(), font, Color32::WHITE)
+            .size()
+            .x
+    });
+    let width = text_width + 2.0 * ui.spacing().button_padding.x;
+    let button = Button::new(
+        RichText::new(label)
+            .size(12.0)
+            .strong()
+            .color(Color32::WHITE),
     )
+    .fill(C::accent())
+    .stroke(Stroke::NONE)
+    .corner_radius(theme::radius(8))
+    .min_size(Vec2::new(width, 32.0));
+    ui.add_sized([width, 32.0], button)
 }
 
 pub(crate) fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) -> Response {
@@ -963,6 +997,55 @@ pub(crate) fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) -> Respons
             ui.label(RichText::new(text).size(8.5).strong().color(fg));
         })
         .response
+}
+
+/// A uniform cover thumbnail, or the title's first letter when there is no
+/// cover. The height follows the stored book ratio, so nothing is cropped.
+pub(crate) fn cover_thumb(
+    ui: &mut Ui,
+    cover: Option<&egui::TextureHandle>,
+    title: &str,
+    width: f32,
+) {
+    let size = Vec2::new(
+        width,
+        width * crate::model::COVER_HEIGHT as f32 / crate::model::COVER_WIDTH as f32,
+    );
+    if let Some(texture) = cover {
+        ui.add(
+            egui::Image::from_texture(texture)
+                .fit_to_exact_size(size)
+                .corner_radius(theme::radius(6)),
+        );
+    } else {
+        Frame::NONE
+            .fill(C::soft())
+            .corner_radius(theme::radius(6))
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    size,
+                    Layout::centered_and_justified(egui::Direction::LeftToRight),
+                    |ui| {
+                        let initial = title
+                            .trim()
+                            .split_whitespace()
+                            .find(|word| {
+                                !matches!(word.to_lowercase().as_str(), "the" | "a" | "an")
+                            })
+                            .and_then(|word| word.chars().next())
+                            .or_else(|| title.trim().chars().next())
+                            .unwrap_or('?')
+                            .to_uppercase()
+                            .to_string();
+                        ui.label(
+                            RichText::new(initial)
+                                .font(serif_id(23.0))
+                                .color(C::muted()),
+                        );
+                    },
+                );
+            });
+    }
 }
 
 pub(crate) fn stat(ui: &mut Ui, value: usize, label: &str) {
@@ -996,50 +1079,9 @@ pub(crate) fn filter_chip(ui: &mut Ui, label: &str, active: bool) -> Response {
     )
 }
 
-pub(crate) fn preset(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        Button::new(RichText::new(label).size(10.0).color(C::ink_soft()))
-            .fill(C::soft())
-            .stroke(Stroke::new(1.0_f32, C::line()))
-            .corner_radius(theme::radius(6))
-            .min_size(Vec2::new(0.0, 22.0)),
-    )
-}
-
 pub(crate) fn field_label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(9.5).strong().color(C::muted()));
     ui.add_space(1.0);
-}
-
-pub(crate) fn story_card(ui: &mut Ui, title: &str, meta: &str, selected: bool) -> Response {
-    let response = Frame::NONE
-        .fill(if selected {
-            C::sidebar_card()
-        } else {
-            Color32::TRANSPARENT
-        })
-        .corner_radius(theme::radius(10))
-        .inner_margin(Margin::symmetric(10, 7))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(title)
-                    .font(serif_id(15.5))
-                    .color(C::sidebar_text()),
-            );
-            ui.label(RichText::new(meta).size(9.5).color(C::sidebar_muted()));
-        })
-        .response
-        .interact(Sense::click());
-    if selected {
-        let rect = egui::Rect::from_min_size(
-            response.rect.left_top() + Vec2::new(0.0, 4.0),
-            Vec2::new(3.0, response.rect.height() - 8.0),
-        );
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(2), C::accent());
-    }
-    response
 }
 
 pub(crate) fn chapter_row(
@@ -1114,10 +1156,18 @@ pub(crate) fn chapter_row(
 /// One lorebook entry in the right-hand desk. Like the story and chapter rows,
 /// the card senses clicks so that a right-click can open its menu. `matched` is
 /// the word that pulled the entry into the current chapter, if any.
-pub(crate) fn lore_card(ui: &mut Ui, entry: &LoreEntry, matched: Option<&str>) -> Response {
+pub(crate) fn lore_card(
+    ui: &mut Ui,
+    entry: &LoreEntry,
+    matched: Option<&str>,
+    focused: bool,
+) -> Response {
     Frame::NONE
-        .fill(C::card())
-        .stroke(Stroke::new(1.0_f32, C::line()))
+        .fill(if focused { C::accent_soft() } else { C::card() })
+        .stroke(Stroke::new(
+            1.0_f32,
+            if focused { C::accent() } else { C::line() },
+        ))
         .corner_radius(theme::radius(11))
         .inner_margin(Margin::symmetric(11, 8))
         .show(ui, |ui| {
@@ -1293,7 +1343,7 @@ pub(crate) fn assistant_proposal_card(
                     );
                     ui.label(
                         RichText::new(
-                            "The current summary is replaced when the run finishes. You can stop it in the summary panel.",
+                            "The current summary is replaced when the run finishes. You can stop it in the AI panel.",
                         )
                         .size(9.5)
                         .color(C::muted()),
@@ -1456,7 +1506,7 @@ pub(crate) fn intro_bubble(ui: &mut Ui) {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 avatar(ui, "F", false);
-                ui.label(RichText::new("FOLIO").size(8.5).strong().color(C::green()));
+                ui.label(RichText::new("FENSTEAD").size(8.5).strong().color(C::green()));
             });
             ui.add_space(1.0);
             ui.add(

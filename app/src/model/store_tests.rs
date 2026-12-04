@@ -456,3 +456,18 @@ fn a_seal_this_machine_cannot_read_starts_empty_with_a_notice() {
     assert!(text.contains("v1:"), "{text}");
     assert!(!text.contains("sk-elsewhere"), "{text}");
 }
+
+#[test]
+fn a_new_data_folder_takes_the_old_folio_folder_with_it() {
+    let base = temp_dir("rename");
+    let old = base.join("Folio");
+    let new = base.join("Fenstead");
+    fs::create_dir_all(&old).expect("old folder");
+    fs::write(old.join("config.json"), "{}").expect("old config");
+
+    let chosen = super::store::migrate_from_folio(&new);
+    assert_eq!(chosen, new, "the new folder is used after the move");
+    assert!(new.join("config.json").is_file(), "the data moved");
+    assert!(!old.exists(), "the old folder is gone, not copied");
+    let _ = fs::remove_dir_all(&base);
+}

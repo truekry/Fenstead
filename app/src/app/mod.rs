@@ -1,11 +1,11 @@
-//! The Folio window: library, chapter desk, AI partner, lorebook and dialogs.
+//! The Folio window: library, chapter desk, chat, lorebook and dialogs.
 //!
 //! The window used to be one large file. It is split by task:
 //!
 //! - [`setup`]: startup, saving, switching stories and chapters, shortcuts
 //! - [`jobs`]: the one running AI job, its stream and the endpoint checks
 //! - [`drafts`]: prose drafts, proofreading, the assistant chat and lore proposals
-//! - [`summaries`]: chapter summaries and the summary window
+//! - [`summaries`]: chapter summaries and the older-chapter queue
 //! - [`stories`]: creating, editing and deleting stories, chapters, lore; trash
 //! - [`export`]: PDF and per-chapter text export
 //! - [`replace`]: find and replace across a chapter or the whole book
@@ -20,8 +20,8 @@
 
 use crate::ai::{self, Action, StreamEvent};
 use crate::model::{
-    AiSettings, Chapter, ChatMessage, Draft, Library, LoreEntry, PromptSettings, RunFormat, Store,
-    Story,
+    AiSettings, BannedPhrase, Chapter, ChatMessage, ContentRating, Draft, Library, LoreEntry,
+    PointOfView, PromptSettings, ProseStyle, RunFormat, Store, Story, StorySetup, Tense,
 };
 use crate::theme::{self, serif_id, writing_id, C};
 use eframe::egui::{
@@ -39,6 +39,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod copy;
+mod covers;
 mod drafts;
 mod export;
 mod generate;
@@ -68,15 +69,79 @@ pub(crate) use text::*;
 pub(crate) use widgets::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Page {
+    Title,
+    NewStory,
+    StoryDetails,
+    Write,
+    Lorebook,
+    Settings,
+    Export,
+}
+
+impl Page {
+    /// The four tabs. The title menu is the root and has no tab; the new-story
+    /// and story-details pages are full pages reached from it and have none.
+    pub(crate) const TABS: [Page; 4] = [Page::Write, Page::Lorebook, Page::Export, Page::Settings];
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Page::Title => "Library",
+            Page::NewStory => "New story",
+            Page::StoryDetails => "Story details",
+            Page::Write => "Write",
+            Page::Lorebook => "Lorebook",
+            Page::Settings => "Settings",
+            Page::Export => "Export",
+        }
+    }
+
+    pub(crate) fn short(self) -> &'static str {
+        match self {
+            Page::Title => "Stories",
+            Page::NewStory => "New story",
+            Page::StoryDetails => "Story details",
+            Page::Write => "Write",
+            Page::Lorebook => "Lorebook",
+            Page::Settings => "Settings",
+            Page::Export => "Export",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SettingsSection {
+    General,
+    AiSettings,
+    Prompts,
+    BannedPhrases,
+    About,
+}
+
+impl SettingsSection {
+    pub(crate) const ALL: [SettingsSection; 5] = [
+        SettingsSection::General,
+        SettingsSection::AiSettings,
+        SettingsSection::Prompts,
+        SettingsSection::BannedPhrases,
+        SettingsSection::About,
+    ];
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            SettingsSection::General => "General",
+            SettingsSection::AiSettings => "AI Settings",
+            SettingsSection::Prompts => "Prompts",
+            SettingsSection::BannedPhrases => "Banned Phrases",
+            SettingsSection::About => "About",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tab {
     Ai,
-    Lore,
-    Settings,
-    Prompts,
-    Summary,
     Find,
-    Export,
-    Trash,
 }
 
 impl Tab {
@@ -84,14 +149,8 @@ impl Tab {
     /// keep their own row of buttons instead.
     fn title(self) -> &'static str {
         match self {
-            Tab::Ai => "AI partner",
-            Tab::Lore => "Lorebook",
-            Tab::Settings => "Settings",
-            Tab::Prompts => "Prompts",
-            Tab::Summary => "Chapter summary",
+            Tab::Ai => "Chat",
             Tab::Find => "Find",
-            Tab::Export => "Export story",
-            Tab::Trash => "Recently deleted",
         }
     }
 }
@@ -120,18 +179,47 @@ impl FolioApp {
         self.right_tab = which;
     }
 
-    /// Open a view without toggling. The desk tabs and the "Summary…" button
-    /// use this so a second press never hides what was just asked for.
+    /// Open a view without toggling, so a second press never hides what was
+    /// just asked for.
     pub(crate) fn open_tab(&mut self, tab: Tab) {
         self.right_tab = tab;
         self.right_open = true;
     }
 
-    /// Close the panel only if this view is the one on screen.
-    pub(crate) fn close_tab(&mut self, tab: Tab) {
-        if self.showing(tab) {
-            self.right_open = false;
+    /// True when this full page is the one on screen.
+    pub(crate) fn showing_page(&self, page: Page) -> bool {
+        self.page == page
+    }
+
+    /// Go to a full page. The right panel keeps its state, so coming back to
+    /// Write shows the assistant exactly as it was left.
+    pub(crate) fn open_page(&mut self, page: Page) {
+        if page != Page::Lorebook {
+            self.lore_focus = None;
+            self.lore_scroll = false;
         }
+        self.page = page;
+    }
+
+    pub(crate) fn open_title(&mut self) {
+        self.open_page(Page::Title);
+    }
+
+    /// Start a fresh story on its own full page.
+    pub(crate) fn open_new_story(&mut self) {
+        self.new_story_title.clear();
+        self.new_story_premise.clear();
+        self.new_story_setup = StorySetup::default();
+        self.open_page(Page::NewStory);
+    }
+
+    pub(crate) fn open_settings(&mut self, section: SettingsSection) {
+        self.settings_section = section;
+        self.open_page(Page::Settings);
+    }
+
+    pub(crate) fn open_trash(&mut self) {
+        self.trash_open = true;
     }
 
     /// Drop a waiting assistant proposal and the question behind it.
@@ -501,6 +589,11 @@ enum Confirm {
         story_id: String,
         chapter_id: String,
     },
+    Summarize {
+        story_id: String,
+        chapter_id: String,
+        title: String,
+    },
     Replace {
         query: String,
         replacement: String,
@@ -612,6 +705,7 @@ enum StoryMenu {
 #[derive(Clone, Copy)]
 enum ChapterMenu {
     Edit,
+    Summarize,
     Delete,
 }
 
@@ -634,28 +728,41 @@ pub(crate) enum ExportKind {
 
 pub struct FolioApp {
     library: Library,
+    /// The library store. `None` in a screenshot or sample run, where saving
+    /// is off.
     store: Option<Store>,
+    /// Where cover files live. Set even when `store` is `None` (a read-only
+    /// test bench), so covers can still be drawn in screenshots.
+    cover_dir: Option<PathBuf>,
     shot: Option<Shot>,
     /// Set by the instance socket when another start asked this window to
     /// come forward.
     activated: Option<Arc<AtomicBool>>,
     active_story: usize,
     active_chapter: usize,
+    /// The full page under the tabs. `Page::Title` is the library root and has
+    /// no tab of its own.
+    page: Page,
+    settings_section: SettingsSection,
+    /// The "Recently deleted" window, opened from the Write sidebar.
+    trash_open: bool,
     right_open: bool,
     right_tab: Tab,
     /// The side panel width the author chose. A narrow window shows less of it,
     /// but the choice comes back when the window grows.
     desk_width: f32,
     show_key: bool,
-    new_story_open: bool,
+    /// The phrase being typed into Settings → Banned Phrases.
+    banned_draft: String,
     new_story_title: String,
     new_story_premise: String,
+    new_story_setup: StorySetup,
     new_chapter_open: bool,
     new_chapter_title: String,
-    story_editor_open: bool,
     story_editor_story_id: Option<String>,
     story_title_draft: String,
     story_premise_draft: String,
+    story_setup_draft: StorySetup,
     chapter_editor: Option<ChapterDraft>,
     confirm: Option<Confirm>,
     trash: Vec<TrashItem>,
@@ -670,6 +777,10 @@ pub struct FolioApp {
     lore_search: String,
     /// Installed fonts for the type bar, read once at startup.
     system_fonts: Vec<crate::fonts::SystemFont>,
+    /// Cover thumbnails loaded from `stories/`, keyed by file name. `None`
+    /// means the file was missing or unreadable; the entry is cleared when a
+    /// cover is imported or removed.
+    cover_textures: HashMap<String, Option<egui::TextureHandle>>,
     lore_filter: String,
     ai_input: String,
     job: Option<Job>,
@@ -712,6 +823,15 @@ pub struct FolioApp {
     editor_selection: Option<Range<usize>>,
     /// B/I/U chosen with only a cursor active; applied to the next typed text.
     editor_pending_format: Option<RunFormat>,
+    /// True underlines lorebook names, aliases and trigger words in the editor.
+    show_lore_triggers: bool,
+    /// The lore entry under the last right-click in the editor, kept for as
+    /// long as its context menu is open.
+    lore_menu_hit: Option<LoreHit>,
+    /// The entry the lorebook page should highlight, and whether it still
+    /// needs to be scrolled into view.
+    lore_focus: Option<String>,
+    lore_scroll: bool,
     /// The outline and finished blocks of a chapter generation, until Accept or Delete.
     gen_run: Option<GenChapterRun>,
     /// The small "Generate chapter" dialog.
@@ -775,12 +895,21 @@ impl eframe::App for FolioApp {
         self.sync_probe();
         self.shortcuts(ctx);
         self.ui_top(ctx);
-        self.ui_left(ctx);
-        if self.right_open {
-            self.ui_right(ctx);
+        self.ui_tabs(ctx);
+        if self.page == Page::Write {
+            self.ui_left(ctx);
+            if self.right_open {
+                self.ui_right(ctx);
+            }
+            self.ui_center(ctx);
+        } else if self.page == Page::Lorebook {
+            self.ui_left(ctx);
+            self.ui_page(ctx);
+        } else {
+            self.ui_page(ctx);
         }
-        self.ui_center(ctx);
         self.dialogs(ctx);
+        self.trash_window(ctx);
         self.ui_toast(ctx);
         self.autosave(ctx);
     }

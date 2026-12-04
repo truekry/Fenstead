@@ -52,22 +52,52 @@ pub fn summary_blocks(body: &str, target_words: usize) -> Vec<Range<usize>> {
 
 /// The word target of one block summary. In the prompt settings this is the
 /// "aim for X words" value of the chapter summary; it applies to every block,
-/// not to the merged text. The merged text has its own target, see
-/// [`summary_merge_words`].
+/// not to the merged text. The merged text uses [`summary_range`].
 pub fn summary_block_words(settings: &AiSettings) -> u32 {
     PromptKind::Summary.words(&settings.prompts)
 }
 
-/// The default length of the merged chapter summary, in words. A merge only
-/// happens for chapters that were summarized in more than one block.
-pub const DEFAULT_SUMMARY_MERGE_WORDS: u32 = 150;
+/// The default length floor of the merged chapter summary. A short chapter
+/// still gets a usable memory.
+pub const DEFAULT_SUMMARY_MIN_WORDS: u32 = 150;
+/// The author cannot set the floor below this.
+pub const SUMMARY_MIN_WORDS_FLOOR: u32 = 100;
+/// The author cannot set the floor above this.
+pub const SUMMARY_MIN_WORDS_CEIL: u32 = 1000;
 
-/// The word target of the merged chapter summary. Zero means no target.
-pub fn summary_merge_words(settings: &AiSettings) -> u32 {
+/// The default ceiling, as a share of the chapter's own words.
+pub const DEFAULT_SUMMARY_MAX_PERCENT: u32 = 5;
+/// The author cannot set the share below this.
+pub const SUMMARY_MAX_PERCENT_FLOOR: u32 = 1;
+/// The author cannot set the share above this.
+pub const SUMMARY_MAX_PERCENT_CEIL: u32 = 20;
+
+/// The floor of the merged summary, in words.
+pub fn summary_min_words(settings: &AiSettings) -> u32 {
     settings
         .prompts
-        .merge_words
-        .unwrap_or(DEFAULT_SUMMARY_MERGE_WORDS)
+        .summary_min_words
+        .unwrap_or(DEFAULT_SUMMARY_MIN_WORDS)
+        .clamp(SUMMARY_MIN_WORDS_FLOOR, SUMMARY_MIN_WORDS_CEIL)
+}
+
+/// The ceiling of the merged summary, as a percentage of the chapter.
+pub fn summary_max_percent(settings: &AiSettings) -> u32 {
+    settings
+        .prompts
+        .summary_max_percent
+        .unwrap_or(DEFAULT_SUMMARY_MAX_PERCENT)
+        .clamp(SUMMARY_MAX_PERCENT_FLOOR, SUMMARY_MAX_PERCENT_CEIL)
+}
+
+/// The whole-chapter summary range, in words: at least the author's minimum,
+/// at most the author's share of the chapter. A short chapter may scale below
+/// the minimum; the minimum still wins there.
+pub fn summary_range(chapter_words: usize, settings: &AiSettings) -> (u32, u32) {
+    let min = summary_min_words(settings);
+    let percent = summary_max_percent(settings) as u64;
+    let scaled = (chapter_words as u64 * percent).div_ceil(100) as u32;
+    (min, scaled.max(min))
 }
 
 /// The block size the author chose, kept inside what the summariser can use.
@@ -82,6 +112,10 @@ pub fn summary_block_size(settings: &AiSettings) -> usize {
 /// allowed to turn a 90-word memory into a 330-word retelling, but a sentence
 /// is never cut in half: when the first sentence alone is longer than the
 /// limit it is kept whole. A target of zero means no limit and no change.
+///
+/// The app no longer uses this for summaries: cutting always drops the end of
+/// the passage. It stays as the tested helper the LAN checks exercise.
+#[cfg(test)]
 pub fn trim_to_target(text: &str, target_words: u32) -> (String, bool) {
     let text = text.trim();
     if target_words == 0 || text.is_empty() {

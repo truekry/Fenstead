@@ -1,5 +1,4 @@
-//! The right side panel: AI chips, brainstorm chat, the lorebook and the
-//! full-page views (settings, summary, find, export, prompts, deleted).
+//! The right side panel: the chat (chips, brainstorm) and Find.
 
 use super::*;
 
@@ -10,7 +9,15 @@ fn panel_head(ui: &mut Ui, title: &str) -> bool {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).size(13.0).strong().color(C::ink()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ghost(ui, "×").on_hover_text("Close this panel").clicked() {
+            let close_button = Button::new(RichText::new("×").size(14.0).color(C::muted()))
+                .frame(false)
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::NONE);
+            if ui
+                .add(close_button)
+                .on_hover_text("Close this panel")
+                .clicked()
+            {
                 close = true;
             }
         });
@@ -50,13 +57,7 @@ impl FolioApp {
                 ui.add_space(6.0);
                 match tab {
                     Tab::Ai => self.ui_ai_tab(ui),
-                    Tab::Lore => self.ui_lore_tab(ui),
-                    Tab::Settings => self.ui_settings(ui),
-                    Tab::Prompts => self.ui_prompts(ui),
-                    Tab::Summary => self.ui_summary(ui),
                     Tab::Find => self.ui_find(ui),
-                    Tab::Export => self.ui_export(ui),
-                    Tab::Trash => self.ui_trash(ui),
                 }
             });
         let shown = response.response.rect.width();
@@ -144,6 +145,10 @@ impl FolioApp {
                 && matches!(job.kind, JobKind::Proofread { .. })
         });
         let chat_stop = streaming_chat || proofread_here;
+        let summarizing = self
+            .job
+            .as_ref()
+            .is_some_and(|job| matches!(job.kind, JobKind::Summary { .. }));
         let job_label = match self.job.as_ref().map(|j| &j.kind) {
             Some(JobKind::Summary { .. }) => {
                 if self.summary_merging() {
@@ -177,6 +182,7 @@ impl FolioApp {
         let mut do_copy: Option<String> = None;
         let mut want_clear = false;
         let mut want_pop = false;
+        let mut stop_summary = false;
 
         ui.horizontal(|ui| {
             ui.label(caps("Assistant", C::muted()));
@@ -397,7 +403,7 @@ impl FolioApp {
                             ui.horizontal(|ui| {
                                 avatar(ui, if is_user { "Y" } else { "F" }, is_user);
                                 ui.label(
-                                    RichText::new(if is_user { "YOU" } else { "FOLIO" })
+                                    RichText::new(if is_user { "YOU" } else { "FENSTEAD" })
                                         .size(8.5)
                                         .strong()
                                         .color(C::muted()),
@@ -448,7 +454,10 @@ impl FolioApp {
                             ui.horizontal(|ui| {
                                 avatar(ui, "F", false);
                                 ui.label(
-                                    RichText::new("FOLIO").size(8.5).strong().color(C::muted()),
+                                    RichText::new("FENSTEAD")
+                                        .size(8.5)
+                                        .strong()
+                                        .color(C::muted()),
                                 );
                                 ui.spinner();
                             });
@@ -488,6 +497,13 @@ impl FolioApp {
                                         .italics()
                                         .color(C::muted()),
                                 );
+                                if summarizing {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ghost(ui, "Stop").clicked() {
+                                            stop_summary = true;
+                                        }
+                                    });
+                                }
                             });
                         });
                 }
@@ -517,6 +533,9 @@ impl FolioApp {
         if send {
             self.send_brainstorm();
         }
+        if stop_summary {
+            self.stop_summary_batch();
+        }
         if want_pop {
             self.pop_chat_entry(&story_id, &chapter_id);
         }
@@ -529,159 +548,6 @@ impl FolioApp {
         if let Some(text) = do_copy {
             ui.ctx().copy_text(text);
             self.notify("Copied to the clipboard.", false);
-        }
-    }
-
-    pub(crate) fn ui_lore_tab(&mut self, ui: &mut Ui) {
-        let Some(story) = self.library.stories.get(self.active_story) else {
-            return;
-        };
-        let story_id = story.key.clone();
-        let entries = story.lore.clone();
-        let body = story
-            .chapters
-            .get(self.active_chapter)
-            .map(|c| c.body.clone())
-            .unwrap_or_default();
-        let mentioned = story.mentioned_lore(&body).len();
-        let mut lore_menu: Option<(String, LoreMenu)> = None;
-        let mut edit_entry: Option<Option<String>> = None;
-        let filter = self.lore_filter.clone();
-
-        ui.horizontal(|ui| {
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.label(caps("Lorebook", C::muted()));
-                ui.label(
-                    RichText::new(format!(
-                        "{} entries  ·  {} mentioned in this chapter",
-                        entries.len(),
-                        mentioned
-                    ))
-                    .size(9.5)
-                    .color(C::muted()),
-                );
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if top_action(ui, "+ Entry", false).clicked() {
-                    edit_entry = Some(None);
-                }
-            });
-        });
-        ui.add_space(6.0);
-        ui.add(
-            TextEdit::singleline(&mut self.lore_search)
-                .id(Id::new("lore-search"))
-                .font(FontId::proportional(12.5))
-                .frame(true)
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(5.0);
-        ui.horizontal_wrapped(|ui| {
-            for category in ["All", "Character", "Place", "Faction", "Item", "Lore"] {
-                let active = filter == category;
-                if filter_chip(ui, category, active).clicked() {
-                    self.lore_filter = category.to_string();
-                }
-            }
-        });
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new("Right-click an entry to edit, pin or delete it.")
-                .size(9.5)
-                .color(C::hint()),
-        );
-        ui.add_space(4.0);
-
-        let search = self.lore_search.trim().to_lowercase();
-        let visible: Vec<&LoreEntry> = entries
-            .iter()
-            .filter(|entry| {
-                (filter == "All" || entry.category == filter)
-                    && (search.is_empty()
-                        || entry.name.to_lowercase().contains(&search)
-                        || entry.aliases.to_lowercase().contains(&search)
-                        || entry.triggers.to_lowercase().contains(&search)
-                        || entry.description.to_lowercase().contains(&search))
-            })
-            .collect();
-
-        if visible.is_empty() {
-            Frame::NONE
-                .fill(C::card())
-                .stroke(Stroke::new(1.0_f32, C::line()))
-                .corner_radius(theme::radius(11))
-                .inner_margin(Margin::symmetric(13, 15))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(if entries.is_empty() {
-                            "No lore yet. Add the characters, places and rules the AI should remember."
-                        } else {
-                            "Nothing matches that search."
-                        })
-                        .size(12.0)
-                        .italics()
-                        .color(C::muted()),
-                    );
-                });
-        }
-
-        let lower_body = body.to_lowercase();
-        ScrollArea::vertical()
-            .id_salt("lore-list")
-            .max_height((ui.available_height() - 8.0).max(120.0))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for entry in visible {
-                    let matched = entry.matched_term(&lower_body);
-                    let response = lore_card(ui, entry, matched.as_deref());
-                    let mut picked: Option<LoreMenu> = None;
-                    response.context_menu(|ui| {
-                        ui.set_min_width(176.0);
-                        ui.label(caps("Lore entry", C::muted()));
-                        ui.add_space(2.0);
-                        if menu_item(ui, "Edit", false).clicked() {
-                            picked = Some(LoreMenu::Edit);
-                            ui.close();
-                        }
-                        let pin_label = if entry.pinned { "Unpin" } else { "Pin" };
-                        if menu_item(ui, pin_label, false).clicked() {
-                            picked = Some(LoreMenu::TogglePin);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if menu_item(ui, "Delete", true).clicked() {
-                            picked = Some(LoreMenu::Delete);
-                            ui.close();
-                        }
-                    });
-                    if picked.is_some() {
-                        lore_menu = picked.map(|action| (entry.key.clone(), action));
-                    }
-                    ui.add_space(4.0);
-                }
-            });
-
-        if let Some((entry_id, action)) = lore_menu {
-            match action {
-                LoreMenu::Edit => self.edit_lore(Some(entry_id)),
-                LoreMenu::TogglePin => {
-                    if let Some(entry) = self
-                        .library
-                        .story_mut(&story_id)
-                        .and_then(|story| story.lore.iter_mut().find(|e| e.key == entry_id))
-                    {
-                        entry.pinned = !entry.pinned;
-                    }
-                    self.mark_dirty();
-                }
-                LoreMenu::Delete => self.ask_delete_lore(story_id, entry_id),
-            }
-        }
-        if let Some(entry) = edit_entry {
-            self.edit_lore(entry);
         }
     }
 

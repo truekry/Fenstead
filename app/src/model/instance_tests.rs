@@ -67,7 +67,7 @@ fn a_stale_port_file_does_not_stop_the_start() {
         std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("a free port");
     let port = listener.local_addr().expect("the port").port();
     drop(listener);
-    fs::write(dir.join("folio.port"), port.to_string()).expect("a stale port");
+    fs::write(dir.join("fenstead.port"), port.to_string()).expect("a stale port");
     assert!(matches!(start(&dir), Start::First(_)));
 }
 
@@ -83,7 +83,7 @@ fn a_foreign_service_on_the_port_is_not_folio() {
             drop(stream);
         }
     });
-    fs::write(dir.join("folio.port"), port.to_string()).expect("the port file");
+    fs::write(dir.join("fenstead.port"), port.to_string()).expect("the port file");
     assert!(matches!(start(&dir), Start::First(_)));
 }
 

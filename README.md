@@ -1,62 +1,108 @@
-# Folio – Story Studio
+﻿# Fenstead — Story Studio
 
-![Version](https://img.shields.io/badge/version-0.4.0-blue)
+![Version](https://img.shields.io/badge/version-0.5.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
 
 **A quiet desktop studio for writing stories with an AI partner.**
-A library, a chapter desk, a lorebook and a brainstorming chat – built as a
+A library, a chapter desk, a lorebook and a full-page export — built as a
 native Rust application (egui/eframe) for Windows.
 
-![Folio in the Paper look](app/shots/main-paper.png)
+![Fenstead — the title menu](app/shots/rework/01-title-1440x900.png)
 
-> **Transparency:** Folio is a joint human–AI project. The idea, design,
+> **Transparency:** Fenstead is a joint human–AI project. The idea, design,
 > requirements and sign-off come from **truekry**; the code, tests and
 > documentation were written by **DeepSeek V4.1 Flash** in OpenCode. That
-> openness is part of the project – the full source is right here.
+> openness is part of the project — the full source is right here.
 
-## What Folio is
+## What Fenstead is
 
-Folio is not a word processor, and it is not a chat window. It is a desk for
-prose: stories and chapters on the left, the open chapter in the middle, the AI
-partner and the lorebook on the right. The AI does not write into the chapter
-text; it produces a **draft** that the author accepts or discards. Nothing in
-the manuscript changes unless it was explicitly accepted.
+Fenstead is not a word processor, and it is not a chat window. It is a desk for
+prose with a clear layout. Your **library** is the starting page; from there four
+pages fill the window — **Write**, **Lorebook**, **Export** and **Settings**.
 
-The app needs no account and no cloud. It talks to any OpenAI-compatible API –
-a local model on your home network as well as a remote service. With no
-endpoint configured, a demo writer steps in so you can try everything.
+- **The title menu is your library.** Choosing or creating a story opens Write.
+  The first tile is **New story**. The logo and the story title in the top bar
+  lead back to the library; the tabs disappear there.
+- **Write is the chapter desk.** The sidebar lists only the chapters of the
+  active story, plus new chapter and generate chapter. **Chat** and Find live in
+  the right panel. The trash icon at the bottom left opens “Recently deleted” as
+  a window.
+- **Every book can carry a cover.** Choose a PNG or JPEG in Story details. PDF
+  and EPUB exports begin with it.
+- **Lorebook belongs to the active story.** Search, category filters and a
+  responsive card grid, with the chapter sidebar still visible.
+- **Export is its own page** for the active story: PDF, Word, EPUB or one text
+  file per chapter, with a preview of the file name and contents.
+- **Settings holds everything** in five categories: **General**, **AI Settings**,
+  **Prompts**, **Banned Phrases** and **About**.
 
-**Status:** version 0.4.0 – an early but usable release. The library and all
+The AI does not write into the chapter text; it produces a **draft** that the
+author accepts or discards. Nothing in the manuscript changes unless it was
+explicitly accepted.
+
+Fenstead needs no account and no cloud. It talks to any OpenAI-compatible API —
+a local model on your home network as well as a remote service. With no endpoint
+configured, a demo writer steps in so you can try everything.
+
+**Status:** version 0.5.0 — an early but usable release. The library and all
 features are in place, and changes are saved automatically.
 
-## What is new in 0.4.0
+### Why the name changed
 
-0.4.0 adds whole-chapter generation. Folio plans the chapter with the AI, then
-writes it block by block until it reaches its ending.
+The app used to be called **Folio**. That name was already taken by other
+programs and websites, so it was changed to **Fenstead** to avoid shipping under
+a name that was already in use. The rename also covers the executable, the data
+folder and the exports; an existing Folio library is migrated on first start.
 
-- **One chapter on request.** Choose a title (or let the AI suggest one), an
-  approximate length from 2,000 to 12,000 words, and optional steering. The
-  premise, the recent chapter summaries and the lorebook travel with it.
-- **Planned, not improvised.** The plan names the title, the ending the chapter
-  works toward, and one beat per block. Only then does Folio write: opening,
-  escalation, and a short aftermath that lands the ending.
-- **Missing summaries are offered first.** If a chapter in the recent window has
-  no summary, Folio asks whether to write them before starting.
-- **Controlled while it runs.** Stop keeps the finished blocks, Retry continues
-  at the next block, Delete removes the empty chapter and returns to the window.
-  Blocks end on complete sentences; a chapter is at least 2,000 words and a
-  block at least 1,000.
+## What is new in 0.5.0
 
-## Features
+0.5.0 is the GUI overhaul, the new name and a large writing round. Folio becomes
+**Fenstead**; the existing library, settings and books move over on the first
+start.
+
+- **Four pages instead of panels.** Write, Lorebook, Export and Settings each
+  fill the window. The title menu is the home screen; **Home** and the story
+  title lead back to it, and the tabs disappear there.
+- **Stories live in the title menu.** The Write sidebar lists only chapters.
+  **Delete** moved to the trash icon at the bottom left, which opens a window.
+- **Full-page story forms.** Creating a story and editing Story details use the
+  whole window, not a popup. The new-story form includes the narration settings.
+- **Narration settings for every story.** Point of view, prose style, tense,
+  content rating and house rules are chosen at creation and editable later. They
+  travel with the premise on every prose request. The prompt block that used to
+  be called “Story bible” is now simply **Premise**.
+- **New stories start empty.** A new story has no chapters, so the first one can
+  be typed or generated from the blank-book page.
+- **Book covers.** Import a PNG or JPEG in Story details; PDF and EPUB start with
+  it.
+- **Banned Phrases.** Add words or phrases the AI must never use and switch each
+  one on or off. The switched-on ones travel with Continue, Rewrite, Elaborate
+  and generated chapters.
+- **Full sampling controls.** Temperature, Top P, Top K, Min P, Top A,
+  Repetition Penalty, Frequency Penalty and Presence Penalty, each with a short
+  tooltip.
+- **Summary rework.** Starting a summary opens the chapter dialog and streams the
+  text there. The overwrite question closes when answered. Every block of a long
+  chapter is read, later blocks see the earlier summaries so names do not turn
+  into “the woman”, and the final text uses a factual record-keeper voice. The
+  whole-chapter length is a range: at least 150 words, at most 5 % of the
+  chapter by default, both configurable.
+- **About in Settings.** Clicking the version at the foot of the Write sidebar
+  opens **Settings → About** with the build time, MIT license and the GitHub link.
+- **The name is everywhere.** Window title, executable, DOCX/PDF metadata, the
+  data folder (`%APPDATA%\Fenstead`, migrated from `%APPDATA%\Folio`) and the
+  default export folder follow Fenstead.
+
+## Writing with the AI
 
 - **Drafts you control.** Continue writes into a coloured draft below the
   chapter; only **Accept** changes the manuscript. **Delete**, **Retry** and
   **Stop** sit right beside it.
 - **A whole chapter, planned then written.** Generate chapter builds a new
-  chapter from the story bible, the recent summaries and the lorebook, one block
-  at a time. The ending is planned before the first sentence is written.
+  chapter from the premise, the recent summaries and the lorebook, one block at
+  a time. The ending is planned before the first sentence is written.
 - **Steering and selective rewrites.** Tell the partner where the next passage
   should go — a storm, a confession, a quieter scene — or leave it empty and let
   the model decide. Select a passage and Rewrite or Elaborate replaces only
@@ -65,69 +111,105 @@ writes it block by block until it reaches its ending.
   discuss the page, propose a new summary, extract lore facts, or invent a new
   character, place or item on request. Every action waits for
   Accept/Deny/Retry; invented entries are marked **invented** in the lorebook.
-- **A lorebook that keeps the story straight.** Categories, aliases, trigger
+- **Memory of the whole book.** Every chapter gets its own summary. The most
+  recent ones are sent in full, older ones condense into a “story so far” recap,
+  and every request carries the recap, the recent summaries and the open
+  chapter. Long chapters are summarised block by block; a stopped run keeps the
+  blocks it finished.
+- **A summary you can watch.** Summarise a chapter from its right-click menu or
+  the Edit dialog. The chapter dialog opens and streams the new summary with
+  progress and a Stop button, then keeps the finished text.
+- **Lorebook that keeps the story straight.** Categories, aliases, trigger
   words and pinning. Mentioned or pinned entries travel with every request, so
   the AI stops contradicting the book.
-- **Memory of the whole book.** Every chapter gets its own summary. The most
-  recent ones are sent in full, the older ones condense into a “story so far”
-  recap, and every request carries the recap, the recent summaries and the open
-  chapter. Long chapters are summarised block by block, and a stopped run keeps
-  the blocks it finished.
+- **Lore on the page.** The **Lore** button in the type bar underlines every
+  lorebook name, alias and trigger word with a green dotted line. Right-click
+  one and choose **Lorebook** to open the matching entry.
 - **Proofreading that respects the page.** Spelling and grammar are checked
   paragraph by paragraph; only exact corrections are applied. A model that
   returns advice or a rewrite leaves the paragraph untouched.
-- **Export.** One PDF for the whole book with a contents page and bookmarks,
-  one Word document (`.docx`), one EPUB book (`.epub`), or one text file per
-  chapter. The contents is written during export as one line per chapter; page
-  numbers are left to Word, OpenOffice or the reader, because pagination happens
-  there.
-- **Any OpenAI-compatible endpoint.** Local or remote. The lamp in the top bar
-  shows whether it answers, which model it serves and its context window. With
-  no endpoint, a demo writer keeps the app usable.
-- **Quiet by design.** No account and no cloud. The API key is sealed to this
-  machine, and one window per library keeps two copies from writing over each
-  other.
 
-## Download
+## The story premise
 
-The Windows build is published on the
-[Releases page](../../releases/latest). It is a single portable executable –
-double-click, no installation. The file is not code-signed, so Windows
-SmartScreen may ask once on first start.
+A story’s premise is more than a paragraph. The **Premise** block sent to the AI
+also carries the way the story is told:
+
+- **Point of View** — first, second, third limited or third omniscient.
+- **Prose Style** — Invisible, Literary, Cinematic, Dry & Lean or Pulp.
+- **Tense** — past or present.
+- **Content Rating** — SFW, Mature or Explicit.
+- **House Rules** — anything the narrator must always or never do.
+
+These are chosen when the story is created and can be changed at any time in
+Story details.
+
+## Settings
+
+- **General** — the three looks (White, Paper, Corpo), the story data folder,
+  save now and export.
+- **AI Settings** — endpoint, sealed API key, model, context window, sampling
+  controls, reply length and summary block size.
+- **Prompts** — the instruction and target length of each AI function, plus the
+  two layouts that shape Continue and Chat. The whole-chapter summary length is a
+  configurable range, not a fixed count.
+- **Banned Phrases** — words and phrases the AI must avoid; click a chip to
+  switch it on or off, right-click to remove it.
+- **About** — version, credits, build time, MIT license and the project link.
+
+## Export
+
+On the Export page, choose one of:
+
+- **PDF** — one file for the whole book, with a title page, contents page and a
+  bookmark per chapter. Starts with the cover when one is set.
+- **Word (`.docx`)** — title page, contents and every chapter as Heading 1.
+- **EPUB (`.epub`)** — a book for e-readers with a cover page, title page, table
+  of contents and one chapter per section.
+- **Text per chapter** — plain `.txt` files named `01_chapter.txt`, …
+
+Fenstead never uploads anything; export writes to the folder you choose.
 
 ## Connecting your AI partner
 
-In **Settings**:
+In **Settings → AI Settings**:
 
-1. Enter the **endpoint**, for example
+1. Leave **Endpoint address** empty for the demo writer, or enter an
+   OpenAI-compatible address, for example:
    - LM Studio: `http://localhost:1234/v1`
    - Ollama: `http://localhost:11434/v1`
    - KoboldCpp or a llama.cpp server: the respective local address
    - a remote, OpenAI-compatible service
-2. Enter the **model** (or pick one from the list the endpoint reports).
-3. Optionally an **API key**, if the service requires one. Servers on your own
-   network usually do not.
-4. **Test connection** turns the lamp in the top bar green once a model answers.
-   If the endpoint reports its context window, Folio picks it up automatically.
+2. Optionally paste an **API key**, if the service requires one.
+3. **Test connection** checks the endpoint and loads its model list.
+4. Pick the **model** from the dropdown. If the endpoint reports its context
+   window, Fenstead picks it up automatically.
 
-If the endpoint stays empty, the **demo writer** keeps writing – useful for
+If the endpoint stays empty, the **demo writer** keeps writing — useful for
 trying things out and for screenshots.
+
+## Download
+
+The Windows build is published on the
+[Releases page](https://github.com/truekry/Fenstead/releases/latest). It is a
+single portable executable — `fenstead.exe` — double-click, no installation. The
+file is not code-signed, so Windows SmartScreen may ask once on first start.
 
 ## Building from source
 
-Requirements: a current stable Rust (edition 2021). Built and tested with
-Rust 1.99.
+Requirements: a current stable Rust (edition 2021). Built and tested with Rust
+1.99.
 
 ```bash
 cd app
 cargo build --release
 ```
 
-The executable ends up in `app/target/release/folio.exe`.
+The executable ends up in `app/target/release/fenstead.exe`.
 
-On Windows, `build.rs` fetches the application icon via `rc.exe` from the
-Windows SDK. Without the SDK the project still builds – the executable then
-carries the default icon, while the window still shows the Folio logo.
+On Windows, `build.rs` finds the resource compiler (`rc.exe` for MSVC,
+`windres` for GNU) and embeds the icon and version data. Without an SDK the
+project still builds; the executable then carries the default icon while the
+window still shows the Fenstead logo.
 
 ## Tests
 
@@ -136,11 +218,9 @@ cd app
 cargo test
 ```
 
-375 tests in total: 361 pass on any machine, 14 are ignored and run against a
-real OpenAI-compatible endpoint via `FOLIO_LAN_URL`, and 0 fail. The ignored
-tests are integration tests that need a real OpenAI-compatible endpoint or a
-local test setup; they are marked `#[ignore]` so the normal run stays offline
-and fast. Point them at your own endpoint and include the ignored tests:
+The normal run stays offline. Some integration tests are marked `#[ignore]` and
+need a real OpenAI-compatible endpoint; point them at your own endpoint with
+`FOLIO_LAN_URL` and include the ignored tests:
 
 ```bash
 FOLIO_LAN_URL=http://localhost:1234/v1 cargo test -- --include-ignored --test-threads=1
@@ -149,52 +229,21 @@ FOLIO_LAN_URL=http://localhost:1234/v1 cargo test -- --include-ignored --test-th
 `FOLIO_LAN_MODEL` and `FOLIO_LAN_API_KEY` are optional; without a model name the
 endpoint's loaded model answers. On Windows PowerShell, set the variable first
 with `$env:FOLIO_LAN_URL="http://localhost:1234/v1"`. The tests use the built-in
-sample story and need a model that follows instructions; they take about two
-minutes. The tests cover, among other things, the SSE stream including
-cancellation and continuation, the draft lifecycle, prompt composition,
-lorebook matching, block-wise summaries and their merge, loading and saving
-older libraries, the migration from `library.json` to `config.json` plus one
-file per book, story/chapter/lore keys, and the PDF writer.
+sample story and need a model that follows instructions.
 
-Some of these tests depend on what the model actually answers. A small local
-model may occasionally return a special token or a repetition loop instead of
-text; the offline suite is unaffected.
-
-## Project layout
-
-```text
-app/
-├── src/
-│   ├── app/        window: top bar, library, editor, right column,
-│   │               dialogs and the stateful actions
-│   ├── ai/         prompts, endpoint, streaming, lore suggestions, proofreading,
-│   │               budgets and the demo writer
-│   ├── model/      library, story/chapter/draft, settings, keys,
-│   │               store (config.json, one file per book), the sealed API key,
-│   │               the one-instance guard, export
-│   ├── pdf/        small PDF writer without external dependencies
-│   ├── theme.rs    three looks (White, Paper, Corpo)
-│   ├── fonts.rs    system fonts
-│   ├── folder.rs   open a folder in Explorer
-│   └── main.rs     startup, window, icon
-├── assets/         icons and the Windows resource file
-├── tools/          make_icon.py
-├── shots/          screenshots
-├── build.rs        icon and version data in the executable
-├── Cargo.toml
-└── Cargo.lock
-```
-
-Every submodule brings its own `impl` block for the window state and reaches
-the shared types through `use super::*;`. That keeps a change local to one
-place.
+The offline suite covers the SSE stream including cancellation and
+continuation, the draft lifecycle, prompt composition, lorebook matching,
+block-wise summaries and their merge, the summary range and name carry-over,
+loading and saving older libraries, the migration to one file per book,
+story/chapter/lore keys, the screenshot view mapping and the PDF writer.
 
 ## Data and privacy
 
-- Settings live in `%APPDATA%\Folio\config.json`; every book has its own file in
-  `%APPDATA%\Folio\stories\<key>.json` (on Linux/macOS: `~/.folio/`).
-- An older single `library.json` is converted once on start. The old file is
-  kept as `library.json.migrated-*` next to the new layout.
+- Settings live in `%APPDATA%\Fenstead\config.json`; every book has its own file
+  in `%APPDATA%\Fenstead\stories\<key>.json` (on Linux/macOS: `~/.fenstead/`).
+- An older library folder and an older single `library.json` are converted once
+  on start. The old `library.json` is kept as `library.json.migrated-*` next to
+  the new layout.
 - These files are readable JSON: the endpoint address, the model name, the
   prompts and every other setting can be read and edited. **Only the API key is
   sealed**: it is stored as `api_key_sealed` and bound to this machine, this
@@ -202,57 +251,119 @@ place.
   `config.json` opens on no other machine; keep `secrets.pepper` with it, or the
   key must be entered again. This protects the file at rest, not against
   malware running as you.
-- Folio sends no telemetry. Network traffic goes only to the configured
+- Fenstead sends no telemetry. Network traffic goes only to the configured
   endpoint.
-- If a book file cannot be read, Folio sets it aside as `*.broken-*` and keeps
+- If a book file cannot be read, Fenstead sets it aside as `*.broken-*` and keeps
   loading the other books. A broken `config.json` is handled the same way and
   replaced with defaults or the migrated settings.
+- `FENSTEAD_DATA_DIR` points the app at another library folder; `FOLIO_DATA_DIR`
+  still works as an alias.
 
 ## Screenshots
 
-| Draft below the chapter | Summary in the side panel |
-| --- | --- |
-| ![Draft](app/shots/draft-paper.png) | ![Summary](app/shots/summary-paper.png) |
+All images come from `app/shots/rework/`. The folder also holds the 1040×680
+variants.
 
-| Chapter generation | Missing summaries |
+| Your library | Write |
 | --- | --- |
-| ![Generate chapter](app/shots/generate-paper.png) | ![Missing summaries](app/shots/missing-summaries-paper.png) |
+| ![Your library](app/shots/rework/01-title-1440x900.png) | ![Write](app/shots/rework/03-write-1440x900.png) |
 
-| Prompt layouts | Lore proposal |
+| Lorebook | Export |
 | --- | --- |
-| ![Prompt layouts](app/shots/prompt-layout-paper.png) | ![Lore](app/shots/lore-proposal-paper.png) |
+| ![Lorebook](app/shots/rework/05-lorebook-1440x900.png) | ![Export](app/shots/rework/13-export-1440x900.png) |
 
-| Assistant: lore facts | Assistant: invented character |
+| New story | Story details |
 | --- | --- |
-| ![Lore card](app/shots/assistant-lore-paper.png) | ![Invent card](app/shots/assistant-invent-paper.png) |
+| ![New story](app/shots/rework/16-new-story-1440x900.png) | ![Story details](app/shots/rework/17-story-editor-1440x900.png) |
 
-| White look | Corpo look |
+| A summary being written | Generate chapter |
 | --- | --- |
-| ![White](app/shots/main-white.png) | ![Corpo](app/shots/main-corpo.png) |
+| ![Summary streaming](app/shots/rework/18-summary-running-1440x900.png) | ![Generate chapter](app/shots/rework/19-generate-chapter-1440x900.png) |
 
-More images are in `app/shots/`, among them `settings-paper.png`,
-`prompts-paper.png`, `prompt-layout-paper.png`, `lore-paper.png`,
-`export-paper.png`, `trash-paper.png`, `proofread-paper.png`,
-`generate-paper.png` and `steering-paper.png`.
+| Settings: General | Settings: AI Settings |
+| --- | --- |
+| ![General settings](app/shots/rework/07-settings-1440x900.png) | ![AI settings](app/shots/rework/09-settings-connection-1440x900.png) |
+
+| Prompts | Banned Phrases |
+| --- | --- |
+| ![Prompts](app/shots/rework/10-settings-prompts-1440x900.png) | ![Banned Phrases](app/shots/rework/11-settings-banned-1440x900.png) |
+
+| About | Recently deleted |
+| --- | --- |
+| ![About](app/shots/rework/12-settings-about-1440x900.png) | ![Recently deleted](app/shots/rework/15-trash-1440x900.png) |
+
+| Find | Assistant chat |
+| --- | --- |
+| ![Find](app/shots/rework/20-find-1440x900.png) | ![Assistant chat](app/shots/rework/22-chapter-chat-1440x900.png) |
+
+The screenshots are a debug-build tool: release builds ignore the screenshot
+variables.
+
+- `FENSTEAD_VIEW` picks one view: `title`, `new-story`, `story-editor`, `write`,
+  `lorebook`, `export`, `trash`, `settings`, `settings-connection`,
+  `settings-prompts`, `settings-banned`, `settings-about`, `find`, `recap`,
+  `chapter-chat`, `generate-chapter`, `summary-running`, and the other state
+  views in `app/src/app/setup.rs`.
+- `FENSTEAD_STEPS` lists `view@WIDTHxHEIGHT` steps for `--shots <folder>`.
+- `FENSTEAD_WINDOW` sets the window size for a single `--screenshot`.
+- `FENSTEAD_THEME` forces `white`, `paper` or `corpo`.
+
+The older `FOLIO_*` names still work as aliases.
+
+```powershell
+cd app
+$env:FENSTEAD_STEPS = "title@1440x900,write@1440x900,lorebook@1440x900,settings@1440x900,export@1440x900"
+.\target\debug\fenstead.exe --shots .\shots\rework
+Remove-Item Env:FENSTEAD_STEPS
+```
+
+## Project layout
+
+```text
+app/
+├── src/
+│   ├── app/        window: top bar, tabs, title menu, chapters, editor,
+│   │               full-page views, dialogs and the stateful actions
+│   │   └── ui/     top bar, tabs, chapter rail, editor, right panel,
+│   │               pages/ (title, lorebook, export, settings) and windows/
+│   ├── ai/         prompts, endpoint, streaming, lore suggestions, proofreading,
+│   │               budgets and the demo writer
+│   ├── model/      library, story/chapter/draft, settings, narration setup,
+│   │               covers, keys, store (config.json, one file per book),
+│   │               the one-instance guard, export
+│   ├── pdf/        small PDF writer without external dependencies
+│   ├── theme.rs    three looks (White, Paper, Corpo)
+│   ├── fonts.rs    system fonts
+│   ├── folder.rs   open a folder in Explorer
+│   └── main.rs     startup, window, icon, screenshot CLI
+├── assets/         icons and the Windows resource file
+├── tools/          make_icon.py
+├── shots/          screenshots, including shots/rework/
+├── build.rs        icon and version data in the executable
+├── Cargo.toml
+└── Cargo.lock
+```
+
+Every submodule brings its own `impl` block for the window state and reaches the
+shared types through `use super::*;`. That keeps a change local to one place.
 
 ## Origin and authors
 
-Folio is an example of how far human direction and AI code can come together –
-and where the line stays.
+Fenstead is an example of how far human direction and AI code can come together
+— and where the line stays.
 
-- **truekry** – idea, design, requirements, choice of features, tests and
+- **truekry** — idea, design, requirements, choice of features, tests and
   sign-off. Every decision about what the app should do and what is good enough
   came from here.
-- **DeepSeek V4.1 Flash** – code, tests and documentation, written together
-  with the author in OpenCode. That includes the move from one large file to
-  today's module layout, the bug hunt with regression tests, the block-wise
-  summaries and the split storage with story keys.
+- **DeepSeek V4.1 Flash** — code, tests and documentation, written together with
+  the author in OpenCode. That includes the move from one large file to today's
+  module layout, the GUI rework, the bug hunts with regression tests, the
+  block-wise summaries and the split storage with story keys.
 
-The source is deliberately not hidden as "generated by an AI": the modules are
+The source is deliberately not hidden as “generated by an AI”: the modules are
 commented, the tests are readable, and anyone who wants to work on this should
 be able to do so with the full picture.
 
 ## License
 
-MIT – see [`LICENSE`](LICENSE).
-
+MIT — see [`LICENSE`](LICENSE).

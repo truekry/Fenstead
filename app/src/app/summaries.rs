@@ -1,4 +1,4 @@
-//! Chapter summaries, the older-chapter queue and the summary window.
+//! Chapter summaries and the older-chapter queue.
 
 use super::*;
 
@@ -43,39 +43,85 @@ impl FolioApp {
         self.start_next_summary();
     }
 
-    /// Only the older chapters whose summaries the recap is missing. Useful
-    /// when the open chapter's own summary is fine but the story so far has
-    /// holes in it.
-    pub(crate) fn summarize_older(&mut self, story_index: usize, chapter_index: usize) {
+    /// Summarize a chapter picked by its ids, from the chapter menu or the
+    /// edit dialog. A saved summary is only replaced after the author confirms.
+    pub(crate) fn ask_summarize_chapter(&mut self, story_id: String, chapter_id: String) {
         if self.job.is_some() {
             self.notify("Wait for the current reply to finish first.", false);
             return;
         }
-        let window = self.library.settings.recent_window();
-        let Some(story) = self.library.stories.get(story_index) else {
+        let Some((summarized, title)) = self
+            .library
+            .story(&story_id)
+            .and_then(|story| story.chapter(&chapter_id))
+            .map(|chapter| (chapter.is_summarized(), chapter.title.clone()))
+        else {
             return;
         };
-        let ids: Vec<String> = story
-            .chapters_needing_summary(chapter_index, window)
-            .into_iter()
-            .map(|chapter| chapter.key.clone())
-            .collect();
-        let Some(last) = ids.last().cloned() else {
-            self.notify("Every older chapter already has a summary.", false);
+        if summarized {
+            self.confirm = Some(Confirm::Summarize {
+                story_id,
+                chapter_id,
+                title,
+            });
+        } else {
+            self.summarize_chapter_by_id(&story_id, &chapter_id);
+        }
+    }
+
+    /// Start the summary run for a chapter chosen by id, and open the chapter
+    /// dialog so the author can watch the summary being written.
+    pub(crate) fn summarize_chapter_by_id(&mut self, story_id: &str, chapter_id: &str) {
+        let Some(story_index) = self
+            .library
+            .stories
+            .iter()
+            .position(|story| story.key == story_id)
+        else {
             return;
         };
-        let story_id = story.key.clone();
-        // For a run of one, this name is what the toast reports.
-        let asked_title = story
+        let Some(chapter_index) = self.library.stories[story_index]
             .chapters
             .iter()
-            .find(|chapter| chapter.key == last)
-            .map(|chapter| chapter.title.clone())
-            .unwrap_or_default();
-        let total = ids.len();
-        self.summary_queue = ids.into_iter().map(|id| (story_id.clone(), id)).collect();
-        self.summary_batch = Some(SummaryBatch { total, asked_title });
-        self.start_next_summary();
+            .position(|chapter| chapter.key == chapter_id)
+        else {
+            return;
+        };
+        if let Some(chapter) = self.library.stories[story_index]
+            .chapters
+            .get(chapter_index)
+        {
+            self.chapter_editor = Some(ChapterDraft {
+                story_id: story_id.to_string(),
+                chapter_id: chapter_id.to_string(),
+                title: chapter.title.clone(),
+                summary: chapter.summary.clone(),
+            });
+        }
+        self.summarize_chapter(story_index, chapter_index);
+    }
+
+    /// The text to show in the chapter dialog while its summary is written:
+    /// the blocks already done plus the block or merge in flight.
+    pub(crate) fn summary_live_text(&self, story_id: &str, chapter_id: &str) -> Option<String> {
+        let job = self.job.as_ref()?;
+        if job.story_id != story_id || job.chapter_id != chapter_id {
+            return None;
+        }
+        let JobKind::Summary { step } = &job.kind else {
+            return None;
+        };
+        let run = self.summary_run.as_ref()?;
+        if run.story_id != story_id || run.chapter_id != chapter_id {
+            return None;
+        }
+        let mut text = String::new();
+        if !matches!(step, SummaryStep::Merge) && !run.parts.is_empty() {
+            text.push_str(&run.parts.join("\n\n"));
+            text.push_str("\n\n");
+        }
+        text.push_str(&job.stream.text);
+        Some(text)
     }
 
     /// Pull the next chapter off the queue and either summarize it locally or
@@ -151,6 +197,15 @@ impl FolioApp {
         let (step, prompt, words, temperature) = if run.next < run.blocks.len() {
             let range = run.blocks[run.next].clone();
             let passage = run.source.get(range).unwrap_or_default();
+            // A one-block chapter is summarized against the whole-chapter range
+            // right away; longer chapters keep the per-block target and get the
+            // range in the merge pass.
+            let single = (run.blocks.len() == 1).then(|| {
+                ai::summary_range(
+                    run.source.split_whitespace().count(),
+                    &self.library.settings,
+                )
+            });
             let prompt = ai::summary_block_prompt(
                 story,
                 chapter,
@@ -158,18 +213,24 @@ impl FolioApp {
                 run.next,
                 run.blocks.len(),
                 &self.library.settings,
+                single,
+                &run.parts,
             );
-            // The author's word target is the target for one block.
-            let words = ai::summary_block_words(&self.library.settings);
+            let words = single
+                .map(|(_, max)| max)
+                .unwrap_or_else(|| ai::summary_block_words(&self.library.settings));
             (SummaryStep::Block(run.next), prompt, words, 0.3_f32)
         } else if run.blocks.len() > 1 {
             // Every block is done. Only now are the independent parts joined:
             // the merge prompt reads the whole combined text and rewrites it
-            // to the author's whole-chapter target.
+            // inside the chapter's summary range.
             let combined = run.parts.join("\n\n");
-            let words = ai::summary_merge_words(&self.library.settings);
-            let prompt = ai::summary_merge_prompt(&combined, words);
-            (SummaryStep::Merge, prompt, words, 0.2_f32)
+            let (min, max) = ai::summary_range(
+                run.source.split_whitespace().count(),
+                &self.library.settings,
+            );
+            let prompt = ai::summary_merge_prompt(&combined, min, max);
+            (SummaryStep::Merge, prompt, max, 0.2_f32)
         } else {
             // A one-block chapter is already one text; there is nothing to
             // merge. This is reached only by a retry after the block succeeded.
@@ -182,9 +243,20 @@ impl FolioApp {
         };
         let mut settings = self.library.settings.clone();
         // A summary is a record, not a scene: keep the model close to the facts
-        // even when the author likes a lively prose temperature.
+        // even when the author likes a lively prose temperature. The summary's
+        // own ceiling also decides the reply tokens; the prose reply cap must
+        // not silently cut a long chapter's memory short.
         settings.temperature = settings.temperature.min(temperature);
-        let (rx, cancel) = start_stream(settings, prompt, Vec::new(), String::new(), words, true);
+        settings.max_tokens = settings.max_tokens.max(ai::target_reply_tokens(words));
+        let (rx, cancel) = start_stream(
+            settings,
+            prompt,
+            Vec::new(),
+            String::new(),
+            Some(ai::SUMMARY_SYSTEM_PROMPT.to_string()),
+            words,
+            true,
+        );
         self.job = Some(Job {
             kind: JobKind::Summary { step },
             story_id,
@@ -220,13 +292,9 @@ impl FolioApp {
             self.summary_failed(step, "The summary reply had no text.".to_string());
             return;
         }
-        // A model that ignores "at most N words" does not get to turn a short
-        // memory into a retelling. The cut is made at a finished sentence.
-        let target = match step {
-            SummaryStep::Block(_) => ai::summary_block_words(&self.library.settings),
-            SummaryStep::Merge => ai::summary_merge_words(&self.library.settings),
-        };
-        let (summary, _trimmed) = ai::trim_to_target(&summary, target);
+        // Do not cut the reply to the word target here: a cut always drops the
+        // end of the passage, which is exactly the part a memory must keep.
+        // The prompt asks for the length; the model may run a little over.
         let (next, total, base_len, base_hash) = {
             let run = self.summary_run.as_ref().expect("checked above");
             (run.next, run.blocks.len(), run.base_len, run.base_hash)
@@ -339,11 +407,17 @@ impl FolioApp {
             .story_mut(&story_id)
             .and_then(|story| story.chapter_mut(&chapter_id))
         {
-            chapter.summary = summary;
+            chapter.summary = summary.clone();
             chapter.summary_source = source.to_string();
             chapter.summary_body_len = base_len;
             chapter.summary_body_hash = base_hash;
             self.mark_dirty();
+        }
+        // A chapter dialog may be open to watch the run; show the finished text.
+        if let Some(draft) = self.chapter_editor.as_mut() {
+            if draft.story_id == story_id && draft.chapter_id == chapter_id {
+                draft.summary = summary;
+            }
         }
         if cut {
             self.notify(
@@ -368,10 +442,15 @@ impl FolioApp {
         let body_hash = crate::model::content_hash(&chapter.body);
         if let Some(story) = self.library.story_mut(&story_id) {
             if let Some(chapter) = story.chapter_mut(&chapter_id) {
-                chapter.summary = summary;
+                chapter.summary = summary.clone();
                 chapter.summary_source = "local".to_string();
                 chapter.summary_body_len = body_len;
                 chapter.summary_body_hash = body_hash;
+            }
+        }
+        if let Some(draft) = self.chapter_editor.as_mut() {
+            if draft.story_id == story_id && draft.chapter_id == chapter_id {
+                draft.summary = summary;
             }
         }
         self.mark_dirty();
@@ -432,29 +511,6 @@ impl FolioApp {
             .is_some_and(|run| run.blocks.len() > 1 && run.next >= run.blocks.len())
     }
 
-    /// The text to show in the summary window while it is being written: the
-    /// running summary plus the block in flight, or the merge answer alone.
-    pub(crate) fn summary_live_text(&self, story_id: String, chapter_id: String) -> Option<String> {
-        let job = self.job.as_ref()?;
-        if job.story_id != story_id || job.chapter_id != chapter_id {
-            return None;
-        }
-        let JobKind::Summary { step } = &job.kind else {
-            return None;
-        };
-        let run = self.summary_run.as_ref()?;
-        if run.story_id != story_id || run.chapter_id != chapter_id {
-            return None;
-        }
-        let mut text = String::new();
-        if !matches!(step, SummaryStep::Merge) && !run.parts.is_empty() {
-            text.push_str(&run.parts.join("\n\n"));
-            text.push_str("\n\n");
-        }
-        text.push_str(&job.stream.text);
-        Some(text)
-    }
-
     /// Stop the whole summary run now. Whatever blocks are already finished
     /// are paid for, so they are saved as one text with the honest source
     /// "partial" rather than thrown away. When no block finished, the old
@@ -497,339 +553,6 @@ impl FolioApp {
             false,
         );
     }
-
-    /// The chapter summary in its own window, following the prompts window:
-    /// a fixed page with a Done strip that never scrolls away and a body that
-    /// scrolls once the summary outgrows it. The editor reserves no room.
-    /// The chapter summary as a view of the side panel. The live block, the
-    /// block progress and Stop follow a running summary even while the panel
-    /// is closed; only the visibility changes.
-    pub(crate) fn ui_summary(&mut self, ui: &mut Ui) {
-        let story_index = self.active_story;
-        let chapter_index = self.active_chapter;
-        let Some(story) = self.library.stories.get(story_index) else {
-            self.right_open = false;
-            return;
-        };
-        let Some(chapter) = story.chapters.get(chapter_index) else {
-            self.right_open = false;
-            return;
-        };
-        let story_id = story.key.clone();
-        let chapter_id = chapter.key.clone();
-        let chapter_title = chapter.title.clone();
-        let mut summary = chapter.summary.clone();
-        let original_summary = summary.clone();
-        let source = chapter.summary_source.clone();
-        let body_chars = chapter.body.chars().count();
-        let stale = chapter.summary_is_stale();
-        let has_summary = chapter.is_summarized();
-        let mentioned: Vec<String> = story
-            .mentioned_lore(&chapter.body)
-            .into_iter()
-            .take(6)
-            .map(|e| e.name.clone())
-            .collect();
-        let older_needed = story
-            .chapters_needing_summary(chapter_index, self.library.settings.recent_window())
-            .len();
-        let demo = self.library.settings.is_demo();
-        let busy = self.job.is_some();
-        // A summary run may be writing, retrying, or waiting for the next
-        // block. In all of those states the primary button is Stop.
-        let summary_running = self.summary_batch.is_some()
-            && (self
-                .job
-                .as_ref()
-                .is_some_and(|job| matches!(job.kind, JobKind::Summary { .. }))
-                || self.summary_run.is_some());
-        let block_progress = self.summary_block_progress();
-        let merging = self.summary_merging();
-        // The live summary, when this chapter is being written right now. Read
-        // from the run, so opening the window mid-run shows the text so far.
-        let live = self.summary_live_text(story_id, chapter_id);
-        let mut close = false;
-        let mut do_summary = false;
-        let mut do_older = false;
-        let mut do_copy = false;
-        let mut do_stop = false;
-
-        // The footer keeps "Done" reachable while the summary scrolls.
-        TopBottomPanel::bottom(Id::new("summary-footer"))
-            .frame(Frame::NONE)
-            .show_inside(ui, |ui| {
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    if primary(ui, "Done").clicked() {
-                        close = true;
-                    }
-                    ui.label(
-                        RichText::new("The summary is what the AI remembers of this chapter.")
-                            .size(9.5)
-                            .color(C::muted()),
-                    );
-                });
-            });
-        CentralPanel::default()
-                    .frame(Frame::NONE)
-                    .show_inside(ui, |ui| {
-                        ScrollArea::vertical()
-                            .id_salt("summary-scroll")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    let partial = chapter.is_partial_summary();
-                                    let dot = if !has_summary {
-                                        C::muted()
-                                    } else if stale || partial {
-                                        C::amber()
-                                    } else {
-                                        C::green()
-                                    };
-                                    let (rect, _) =
-                                        ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
-                                    ui.painter().circle_filled(rect.center(), 2.6, dot);
-                                    ui.add(
-                                        Label::new(caps(&chapter_title, C::muted())).truncate(),
-                                    );
-                                    if !has_summary {
-                                        pill(ui, "Not summarized", C::amber(), C::amber_soft());
-                                    } else if partial {
-                                        pill(ui, "Partial summary", C::amber(), C::amber_soft());
-                                    } else if stale {
-                                        pill(ui, "Needs refresh", C::amber(), C::amber_soft());
-                                    } else {
-                                        pill(ui, "In AI context", C::green(), C::green_soft());
-                                    }
-                                    if !source.is_empty() {
-                                        let source_label = match source.as_str() {
-                                            "ai" => "AI written",
-                                            "local" => "Quick offline",
-                                            "manual" => "Edited by you",
-                                            "partial" => "Finished blocks only",
-                                            _ => "Saved",
-                                        };
-                                        ui.label(
-                                            RichText::new(source_label)
-                                                .size(9.5)
-                                                .color(C::muted()),
-                                        );
-                                    }
-                                });
-                                ui.add_space(4.0);
-                                if summary.is_empty() && live.is_none() {
-                                    ui.add(
-                                        Label::new(
-                                            RichText::new(if demo {
-                                                "Summarize this chapter to keep the AI's memory short. Older chapters that no longer fit the recent window are summarized too, so the story so far stays whole. With no endpoint connected, Folio writes quick extractive summaries."
-                                            } else {
-                                                "Summarize this chapter to keep the AI's memory short and accurate. Older chapters that no longer fit the recent window are summarized too, so the story so far stays whole."
-                                            })
-                                            .size(11.5)
-                                            .italics()
-                                            .color(C::muted()),
-                                        )
-                                        .wrap(),
-                                    );
-                                    ui.add_space(6.0);
-                                }
-
-                                if let Some(live) = &live {
-                                    // The summary grows here while it is written.
-                                    Frame::NONE
-                                        .fill(C::summary_bg())
-                                        .stroke(Stroke::new(1.0_f32, C::line()))
-                                        .corner_radius(theme::radius(10))
-                                        .inner_margin(Margin::symmetric(12, 9))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.horizontal(|ui| {
-                                                ui.spinner();
-                                                let stage = if merging {
-                                                    "Merging the summary".to_string()
-                                                } else if let Some((part, total)) = block_progress {
-                                                    format!("Writing the summary · part {part}/{total}")
-                                                } else {
-                                                    "Writing the summary".to_string()
-                                                };
-                                                ui.label(caps(&stage, C::muted()));
-                                                ui.with_layout(
-                                                    Layout::right_to_left(Align::Center),
-                                                    |ui| {
-                                                        ui.label(
-                                                            RichText::new(format!(
-                                                                "{} words",
-                                                                live.split_whitespace().count()
-                                                            ))
-                                                            .size(9.5)
-                                                            .color(C::muted()),
-                                                        );
-                                                    },
-                                                );
-                                            });
-                                            ui.add_space(3.0);
-                                            ui.add(
-                                                Label::new(
-                                                    RichText::new(if live.trim().is_empty() {
-                                                        "…"
-                                                    } else {
-                                                        live.trim()
-                                                    })
-                                                    .font(serif_id(14.0))
-                                                    .color(C::ink_soft())
-                                                    .line_height(Some(20.0)),
-                                                )
-                                                .wrap(),
-                                            );
-                                        });
-                                } else {
-                                    TextEdit::multiline(&mut summary)
-                                        .id(Id::new("summary-text"))
-                                        .font(serif_id(14.0))
-                                        .text_color(C::ink_soft())
-                                        .frame(true)
-                                        .desired_width(f32::INFINITY)
-                                        .desired_rows(14)
-                                        .show(ui);
-                                }
-                                ui.add_space(8.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    if summary_running {
-                                        let stop = Button::new(
-                                            RichText::new("Stop")
-                                                .size(11.5)
-                                                .strong()
-                                                .color(C::accent_deep()),
-                                        )
-                                        .fill(C::accent_soft())
-                                        .stroke(Stroke::new(1.0_f32, C::accent_soft()))
-                                        .corner_radius(theme::radius(8))
-                                        .min_size(Vec2::new(86.0, 28.0));
-                                        if ui
-                                            .add(stop)
-                                            .on_hover_text(
-                                                "Stop summarizing — the summaries already written stay",
-                                            )
-                                            .clicked()
-                                        {
-                                            do_stop = true;
-                                        }
-                                    } else {
-                                        let label = if busy {
-                                            "Working…".to_string()
-                                        } else {
-                                            "Summarize".to_string()
-                                        };
-                                        let button = Button::new(
-                                            RichText::new(label)
-                                                .size(11.5)
-                                                .color(Color32::WHITE)
-                                                .strong(),
-                                        )
-                                        .fill(C::accent())
-                                        .stroke(Stroke::NONE)
-                                        .corner_radius(theme::radius(8))
-                                        .min_size(Vec2::new(86.0, 28.0));
-                                        if ui
-                                            .add_enabled(!busy, button)
-                                            .on_hover_text(
-                                                "Write the summaries this chapter needs — including the older chapters that feed the story so far",
-                                            )
-                                            .clicked()
-                                        {
-                                            do_summary = true;
-                                        }
-                                    }
-                                    if older_needed > 0 {
-                                        let older_label = format!(
-                                            "Summarize {} older {}",
-                                            older_needed,
-                                            plural(older_needed, "chapter", "chapters")
-                                        );
-                                        let older = Button::new(
-                                            RichText::new(older_label)
-                                                .size(10.5)
-                                                .color(C::muted()),
-                                        )
-                                        .frame(false)
-                                        .fill(Color32::TRANSPARENT)
-                                        .stroke(Stroke::NONE);
-                                        if ui
-                                            .add_enabled(!busy, older)
-                                            .on_hover_text(
-                                                "Write only the older summaries the story-so-far block is missing",
-                                            )
-                                            .clicked()
-                                        {
-                                            do_older = true;
-                                        }
-                                    }
-                                    if has_summary {
-                                        let copy = Button::new(
-                                            RichText::new("Copy").size(10.5).color(C::muted()),
-                                        )
-                                        .frame(false)
-                                        .fill(Color32::TRANSPARENT)
-                                        .stroke(Stroke::NONE);
-                                        if ui.add_enabled(!live.is_some(), copy).clicked() {
-                                            do_copy = true;
-                                        }
-                                    }
-                                });
-                                if !mentioned.is_empty() {
-                                    ui.add_space(6.0);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(
-                                            RichText::new("IN THIS CHAPTER")
-                                                .size(8.5)
-                                                .strong()
-                                                .color(C::muted()),
-                                        );
-                                        for name in &mentioned {
-                                            pill(ui, name, C::ink_soft(), C::card());
-                                        }
-                                    });
-                                }
-                            });
-                    });
-
-        if close {
-            self.right_open = false;
-        }
-        let copy_summary = summary.clone();
-        if summary != original_summary {
-            if let Some(chapter) = self
-                .library
-                .stories
-                .get_mut(story_index)
-                .and_then(|s| s.chapters.get_mut(chapter_index))
-            {
-                chapter.summary = summary;
-                chapter.summary_source = "manual".to_string();
-                chapter.summary_body_len = body_chars;
-                chapter.summary_body_hash = crate::model::content_hash(&chapter.body);
-            }
-            self.mark_dirty();
-        }
-        if do_copy {
-            // Copy what is on screen, including edits made since it opened.
-            ui.ctx().copy_text(copy_summary);
-            self.notify("Summary copied.", false);
-        }
-        if do_summary {
-            self.summarize_chapter(story_index, chapter_index);
-        }
-        if do_older {
-            self.summarize_older(story_index, chapter_index);
-        }
-        if do_stop {
-            self.stop_summary_batch();
-        }
-    }
-
-    // ---------------------------------------------------------------- right desk
 }
 
 /// The step the run is waiting for: the next block, or the merge pass once

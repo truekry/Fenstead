@@ -78,7 +78,7 @@ impl PromptKind {
     /// instruction of their own.
     pub fn default_instruction(self) -> &'static str {
         match self {
-            Self::Summary => "Summarize the passage below in one factual, past-tense, third-person paragraph. Keep every name, number, date, fact and open question exactly as the passage gives it. Do not add anything, do not resolve anything it leaves open, and do not interpret or comment on it. Write only the summary, with no preamble and no headings.",
+            Self::Summary => "Summarize the passage below in one plain, matter-of-fact, past-tense, third-person record of what happens, in chronological order. Use short factual sentences: who did what, where, and what is left open. Keep every name, number, date, distance and open question exactly as the passage gives it. Always use a character's proper name when the passage or the earlier summaries give one; never call a named person \"the woman\", \"the man\", \"the girl\", \"the boy\" or a similar epithet. No imagery, atmosphere, mood, metaphors, similes, quoted dialogue or commentary; do not add anything, do not resolve anything it leaves open, and do not interpret it. Write only the summary, with no preamble or headings.",
             Self::Continue => "Continue this chapter with the next few paragraphs of prose, starting after its last line. Stay in the same place, time and scene; do not jump to a new location. Match the voice and tense. Begin with the prose immediately: no questions, no options, no explanation, no headings. End on a turn or question.",
             Self::Rewrite => "Replace the text under PASSAGE with a sharper, more concrete version. The BEFORE and AFTER paragraphs are read-only context: do not return them. Change every sentence; do not repeat the original wording. Keep the same events, facts and point of view. Return only the new passage: no explanation and no commentary.",
             Self::Elaborate => "Expand the text under PASSAGE into a fuller scene of about twice the length. The BEFORE and AFTER paragraphs are read-only context: do not repeat them. Keep every event and every fact, including the opening. Add sensory detail and small actions; do not summarize, shorten or drop sentences.",
@@ -168,4 +168,14 @@ impl PromptKind {
 /// the summary merge so both speak with the same voice.
 pub(crate) fn length_line(words: u32) -> String {
     format!("Answer in at most {words} words. Do not exceed {words}.")
+}
+
+/// The same sentence for a range: a floor that keeps small chapters useful, and
+/// a ceiling that grows with the chapter.
+pub(crate) fn length_range_line(min: u32, max: u32) -> String {
+    if min >= max {
+        format!("Answer in about {min} words. Do not exceed {min}.")
+    } else {
+        format!("Answer in at least {min} and at most {max} words. Do not exceed {max}.")
+    }
 }

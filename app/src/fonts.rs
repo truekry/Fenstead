@@ -2,6 +2,7 @@
 //! writing font is always one of these files.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemFont {
@@ -12,7 +13,15 @@ pub struct SystemFont {
 /// Every installed font Folio can load, sorted by name. Registry entries give
 /// the pretty family name; a folder scan stands in when the registry is not
 /// available. `.ttc` collections are skipped: egui loads one face per file.
+///
+/// The list is built once and cached: startup asks for it for the type bar and
+/// again for each bold/italic face, and a registry walk should not repeat.
 pub fn system_fonts() -> Vec<SystemFont> {
+    static CACHE: OnceLock<Vec<SystemFont>> = OnceLock::new();
+    CACHE.get_or_init(build_system_fonts).clone()
+}
+
+fn build_system_fonts() -> Vec<SystemFont> {
     let mut fonts = platform_fonts();
     fonts.sort_by(|a, b| {
         a.name

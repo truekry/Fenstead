@@ -1,4 +1,4 @@
-//! One Folio per data folder.
+//! One Fenstead per data folder.
 //!
 //! Two windows writing into the same `stories\` folder would overwrite each
 //! other. A lock file next to `config.json` prevents that, and a loopback
@@ -13,9 +13,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
-const LOCK_FILE: &str = "folio.lock";
-const PORT_FILE: &str = "folio.port";
-const HELLO: &str = "FOLIO-ACTIVATE";
+const LOCK_FILE: &str = "fenstead.lock";
+const PORT_FILE: &str = "fenstead.port";
+const HELLO: &str = "FENSTEAD-ACTIVATE";
 
 /// The lock this process holds for as long as it runs. Dropping it (or the
 /// process ending) releases the folder.
@@ -27,9 +27,9 @@ pub(crate) struct Guard {
 pub(crate) enum Start {
     /// This process owns the data folder and should call [`serve`].
     First(Guard),
-    /// Another Folio is running; it was asked to come forward when possible.
+    /// Another Fenstead is running; it was asked to come forward when possible.
     Running,
-    /// The folder cannot be locked (read-only, missing). Folio runs anyway.
+    /// The folder cannot be locked (read-only, missing). Fenstead runs anyway.
     Unguarded(String),
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn serve(dir: &Path, wake: impl Fn() + Send + 'static) -> Result<(), 
     write_port(dir, port)?;
     let token = token(dir);
     std::thread::Builder::new()
-        .name("folio-instance".to_string())
+        .name("fenstead-instance".to_string())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };

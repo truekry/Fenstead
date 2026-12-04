@@ -33,6 +33,17 @@ fn the_writing_font_survives_a_round_trip_and_old_libraries_get_the_default() {
 }
 
 #[test]
+fn an_old_story_without_narration_settings_gets_the_defaults() {
+    let story: Story = serde_json::from_str(r#"{"title":"Old"}"#).expect("old story");
+    assert_eq!(story.setup, StorySetup::default());
+    assert_eq!(story.setup.point_of_view, PointOfView::ThirdLimited);
+    assert_eq!(story.setup.prose_style, ProseStyle::Invisible);
+    assert_eq!(story.setup.tense, Tense::Past);
+    assert_eq!(story.setup.content_rating, ContentRating::Explicit);
+    assert!(story.setup.house_rules.is_empty());
+}
+
+#[test]
 fn a_draft_survives_a_round_trip_and_old_libraries_still_load() {
     let mut library = Library::sample();
     let body = library.stories[0].chapters[0].body.clone();

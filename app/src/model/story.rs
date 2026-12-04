@@ -48,6 +48,220 @@ impl RunFormat {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointOfView {
+    First,
+    Second,
+    #[default]
+    ThirdLimited,
+    ThirdOmniscient,
+}
+
+impl PointOfView {
+    pub const ALL: [PointOfView; 4] = [
+        PointOfView::First,
+        PointOfView::Second,
+        PointOfView::ThirdLimited,
+        PointOfView::ThirdOmniscient,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PointOfView::First => "First Person",
+            PointOfView::Second => "Second Person",
+            PointOfView::ThirdLimited => "Third (Limited)",
+            PointOfView::ThirdOmniscient => "Third (Omniscient)",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            PointOfView::First => {
+                "Closest to one character's head. Strongest interiority, weakest at showing the room."
+            }
+            PointOfView::Second => {
+                "Casts you as the protagonist directly. Immersive, and unusual enough that weaker models drift out of it."
+            }
+            PointOfView::ThirdLimited => {
+                "One viewpoint at a time, nothing it could not see. The conventional choice, and the safest."
+            }
+            PointOfView::ThirdOmniscient => {
+                "The narration sees the whole board. Good for sprawling casts, at the cost of some mystery."
+            }
+        }
+    }
+
+    pub fn instruction(self) -> &'static str {
+        match self {
+            PointOfView::First => {
+                "First person. Stay inside one character's head; show only what they perceive, think and feel."
+            }
+            PointOfView::Second => {
+                "Second person. Address the protagonist as \"you\" and keep the reader inside that role."
+            }
+            PointOfView::ThirdLimited => {
+                "Third person limited. One viewpoint at a time; nothing it could not see or know."
+            }
+            PointOfView::ThirdOmniscient => {
+                "Third person omniscient. The narration may enter any character's mind and see the wider scene."
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProseStyle {
+    #[default]
+    Invisible,
+    Literary,
+    Cinematic,
+    DryLean,
+    Pulp,
+}
+
+impl ProseStyle {
+    pub const ALL: [ProseStyle; 5] = [
+        ProseStyle::Invisible,
+        ProseStyle::Literary,
+        ProseStyle::Cinematic,
+        ProseStyle::DryLean,
+        ProseStyle::Pulp,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ProseStyle::Invisible => "Invisible",
+            ProseStyle::Literary => "Literary",
+            ProseStyle::Cinematic => "Cinematic",
+            ProseStyle::DryLean => "Dry & Lean",
+            ProseStyle::Pulp => "Pulp",
+        }
+    }
+
+    pub fn instruction(self) -> &'static str {
+        match self {
+            ProseStyle::Invisible => {
+                "Invisible prose: plain, transparent sentences that never draw attention to themselves."
+            }
+            ProseStyle::Literary => {
+                "Literary prose: precise, layered sentences with a strong and deliberate voice."
+            }
+            ProseStyle::Cinematic => {
+                "Cinematic prose: concrete images and movement, as if the scene were on screen."
+            }
+            ProseStyle::DryLean => {
+                "Dry and lean prose: short sentences, no ornament, only what the story needs."
+            }
+            ProseStyle::Pulp => {
+                "Pulp prose: fast, punchy and vivid, with momentum on every page."
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tense {
+    #[default]
+    Past,
+    Present,
+}
+
+impl Tense {
+    pub const ALL: [Tense; 2] = [Tense::Past, Tense::Present];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tense::Past => "Past",
+            Tense::Present => "Present",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Tense::Past => {
+                "What almost every novel does, and what models are steadiest at holding."
+            }
+            Tense::Present => "More immediate, and it pairs naturally with second person.",
+        }
+    }
+
+    pub fn instruction(self) -> &'static str {
+        match self {
+            Tense::Past => "Past tense.",
+            Tense::Present => "Present tense.",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentRating {
+    Sfw,
+    Mature,
+    #[default]
+    Explicit,
+}
+
+impl ContentRating {
+    pub const ALL: [ContentRating; 3] = [
+        ContentRating::Sfw,
+        ContentRating::Mature,
+        ContentRating::Explicit,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ContentRating::Sfw => "SFW",
+            ContentRating::Mature => "Mature",
+            ContentRating::Explicit => "Explicit",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            ContentRating::Sfw => {
+                "Nothing graphic. Violence stays off-camera and intimacy fades out."
+            }
+            ContentRating::Mature => "Hard subject matter on the page, sex still cut away from.",
+            ContentRating::Explicit => {
+                "Adult fiction with nothing withheld, and no plot armor for anyone."
+            }
+        }
+    }
+
+    pub fn instruction(self) -> &'static str {
+        match self {
+            ContentRating::Sfw => {
+                "Content rating SFW: nothing graphic; violence stays off-camera and intimacy fades out."
+            }
+            ContentRating::Mature => {
+                "Content rating Mature: hard subject matter may appear on the page; sex is cut away from."
+            }
+            ContentRating::Explicit => {
+                "Content rating Explicit: adult fiction with nothing withheld and no plot armor."
+            }
+        }
+    }
+}
+
+/// How the story is told. It travels with the premise in every prose prompt.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StorySetup {
+    #[serde(default)]
+    pub point_of_view: PointOfView,
+    #[serde(default)]
+    pub prose_style: ProseStyle,
+    #[serde(default)]
+    pub tense: Tense,
+    #[serde(default)]
+    pub content_rating: ContentRating,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub house_rules: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Story {
     /// Short, story-scoped key, e.g. `A43K`. This is the story's identifier.
@@ -65,6 +279,11 @@ pub struct Story {
     pub title: String,
     #[serde(default)]
     pub premise: String,
+    #[serde(default)]
+    pub setup: StorySetup,
+    /// Cover image next to the book, e.g. `A43K.cover.jpg`; empty means none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cover: String,
     #[serde(default)]
     pub chapters: Vec<Chapter>,
     #[serde(default)]

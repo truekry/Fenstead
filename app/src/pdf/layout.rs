@@ -24,6 +24,10 @@ pub(crate) struct Doc {
     ops: Vec<u8>,
     links: Vec<Link>,
     y: f32,
+    /// A JPEG cover, drawn as page 0 by `story_pdf_with_cover`.
+    cover: Option<Vec<u8>>,
+    /// The cover's real pixel size, read from its JPEG header.
+    cover_size: Option<(u32, u32)>,
 }
 
 impl Doc {
@@ -34,7 +38,26 @@ impl Doc {
             ops: Vec::new(),
             links: Vec::new(),
             y: PAGE_HEIGHT - MARGIN_TOP,
+            cover: None,
+            cover_size: None,
         }
+    }
+
+    /// A page that is only the cover image, fitted inside the A4 frame without
+    /// changing its ratio.
+    fn cover_page(&mut self, size: (u32, u32)) {
+        let scale = (PAGE_WIDTH / size.0 as f32).min(PAGE_HEIGHT / size.1 as f32);
+        let width = size.0 as f32 * scale;
+        let height = size.1 as f32 * scale;
+        let x = (PAGE_WIDTH - width) / 2.0;
+        let y = (PAGE_HEIGHT - height) / 2.0;
+        let ops = format!("q {width:.2} 0 0 {height:.2} {x:.2} {y:.2} cm /CoverImage Do Q\n")
+            .into_bytes();
+        self.pages.push(Page {
+            ops,
+            links: Vec::new(),
+        });
+        self.y = PAGE_HEIGHT - MARGIN_TOP;
     }
 
     fn title_page(&mut self, story: &Story) {
@@ -390,7 +413,8 @@ impl Doc {
         if !self.ops.is_empty() {
             self.close_page();
         }
-        assemble(&self.title, &self.pages, outline)
+        let cover = self.cover.as_deref().zip(self.cover_size);
+        assemble(&self.title, &self.pages, outline, cover)
     }
 }
 
@@ -418,7 +442,12 @@ pub(crate) fn contents_layout(chapters: usize) -> Vec<usize> {
     layout
 }
 
-pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)]) -> Vec<u8> {
+pub(crate) fn assemble(
+    title: &str,
+    pages: &[Page],
+    outline: &[(String, usize)],
+    cover: Option<(&[u8], (u32, u32))>,
+) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     // The binary comment marks the file as binary for transfer tools.
     out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
@@ -436,6 +465,8 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
         link_numbers.push(next_link);
         next_link += page.links.len();
     }
+    // The cover image sits after every page and link object.
+    let cover_object = cover.map(|_| next_link);
 
     let mut catalog = String::from("<< /Type /Catalog /Pages 2 0 R");
     if !outline.is_empty() {
@@ -485,7 +516,7 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>",
     );
 
-    let mut info = b"<< /Producer (Folio) /Creator (Folio) /Title (".to_vec();
+    let mut info = b"<< /Producer (Fenstead) /Creator (Fenstead) /Title (".to_vec();
     escape_into(&mut info, title);
     info.extend_from_slice(b") >>");
     push_object(&mut out, &mut offsets, 7, &info);
@@ -493,9 +524,15 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
     for (index, page) in pages.iter().enumerate() {
         let object = page_object(index);
         let stream = object + 1;
+        let mut resources = String::from("/Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>");
+        if index == 0 {
+            if let Some(cover_object) = cover_object {
+                resources.push_str(&format!(" /XObject << /CoverImage {cover_object} 0 R >>"));
+            }
+        }
         let mut body = format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] \
-             /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> \
+             /Resources << {resources} >> \
              /Contents {stream} 0 R"
         );
         if !page.links.is_empty() {
@@ -562,6 +599,18 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
         }
     }
 
+    if let (Some(number), Some((cover, (cover_width, cover_height)))) = (cover_object, cover) {
+        let mut body = format!(
+            "<< /Type /XObject /Subtype /Image /Width {cover_width} /Height {cover_height} \
+             /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+            cover.len()
+        )
+        .into_bytes();
+        body.extend_from_slice(cover);
+        body.extend_from_slice(b"\nendstream");
+        push_object(&mut out, &mut offsets, number, &body);
+    }
+
     let xref_at = out.len();
     let count = offsets.len() + 1;
     out.extend_from_slice(format!("xref\n0 {count}\n").as_bytes());
@@ -581,8 +630,26 @@ pub(crate) fn assemble(title: &str, pages: &[Page], outline: &[(String, usize)])
 /// The whole story as one PDF: a title page, a contents page, then every
 /// chapter. Each chapter also gets a bookmark, so a reader can jump straight
 /// from the index to the page it starts on.
+#[cfg(test)]
 pub fn story_pdf(story: &Story) -> Vec<u8> {
+    story_pdf_with_cover(story, None)
+}
+
+/// The whole story as one PDF, with an optional JPEG cover as page 0. The
+/// cover keeps its ratio and is centred inside the A4 page.
+pub fn story_pdf_with_cover(story: &Story, cover: Option<&[u8]>) -> Vec<u8> {
     let mut doc = Doc::new(&story.title);
+    let cover_size = cover.and_then(crate::model::jpeg_dimensions);
+    let has_cover = cover_size.is_some();
+    doc.cover = if has_cover {
+        cover.map(|bytes| bytes.to_vec())
+    } else {
+        None
+    };
+    doc.cover_size = cover_size;
+    if let Some(size) = cover_size {
+        doc.cover_page(size);
+    }
     doc.title_page(story);
     if story.chapters.is_empty() {
         return doc.finish(&[]);
@@ -608,9 +675,14 @@ pub fn story_pdf(story: &Story) -> Vec<u8> {
 
     // The front matter gets its own bookmarks; without them a reader treats
     // the title and contents pages as the beginning of chapter one.
-    let mut outline: Vec<(String, usize)> = vec![("Title".to_string(), 0)];
+    let title_page = usize::from(has_cover);
+    let mut outline: Vec<(String, usize)> = Vec::new();
+    if has_cover {
+        outline.push(("Cover".to_string(), 0));
+    }
+    outline.push(("Title".to_string(), title_page));
     if !layout.is_empty() {
-        outline.push(("Contents".to_string(), 1));
+        outline.push(("Contents".to_string(), title_page + 1));
     }
     outline.extend(story.chapters.iter().enumerate().map(|(index, chapter)| {
         (

@@ -19,6 +19,81 @@ pub(crate) fn byte_index(text: &str, char_index: usize) -> usize {
         .unwrap_or(text.len())
 }
 
+/// One place in the chapter where a lorebook name, alias or trigger appears.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LoreHit {
+    pub range: Range<usize>,
+    pub key: String,
+    pub name: String,
+}
+
+/// Every whole-word match of a lorebook name, alias or trigger in `text`.
+/// Overlapping matches are reduced to the longest one at the same start, so a
+/// phrase like “Mira Vale” is not also underlined as “Mira”.
+pub(crate) fn lore_hits(text: &str, lore: &[LoreEntry]) -> Vec<LoreHit> {
+    let lower = text.to_lowercase();
+    let mut hits = Vec::new();
+    for entry in lore {
+        let mut terms: Vec<String> = Vec::new();
+        let name = entry.name.trim();
+        if name.chars().count() > 1 {
+            terms.push(name.to_string());
+        }
+        terms.extend(entry.alias_list().into_iter().map(str::to_string));
+        terms.extend(entry.trigger_list().into_iter().map(str::to_string));
+        terms.sort_by_key(|term| std::cmp::Reverse(term.chars().count()));
+        terms.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        for term in terms {
+            let term = term.trim();
+            if term.chars().count() < 2 {
+                continue;
+            }
+            let needle = term.to_lowercase();
+            if needle.is_empty() {
+                continue;
+            }
+            for (byte_start, _) in lower.match_indices(&needle) {
+                let start = lower[..byte_start].chars().count();
+                let end = start + needle.chars().count();
+                if !lore_word_boundary(text, start, end) {
+                    continue;
+                }
+                hits.push(LoreHit {
+                    range: start..end,
+                    key: entry.key.clone(),
+                    name: entry.name.clone(),
+                });
+            }
+        }
+    }
+    hits.sort_by(|a, b| {
+        a.range
+            .start
+            .cmp(&b.range.start)
+            .then_with(|| b.range.end.cmp(&a.range.end))
+    });
+    let mut out: Vec<LoreHit> = Vec::new();
+    for hit in hits {
+        if out
+            .last()
+            .is_some_and(|last| hit.range.start < last.range.end)
+        {
+            continue;
+        }
+        out.push(hit);
+    }
+    out
+}
+
+fn lore_word_boundary(text: &str, start: usize, end: usize) -> bool {
+    let start_byte = byte_index(text, start);
+    let end_byte = byte_index(text, end);
+    let word_char = |ch: char| ch.is_alphanumeric() || ch == '\'' || ch == '’' || ch == '-';
+    let before = text[..start_byte].chars().next_back();
+    let after = text[end_byte..].chars().next();
+    !before.is_some_and(word_char) && !after.is_some_and(word_char)
+}
+
 pub(crate) fn replace_char_range(text: &str, range: &Range<usize>, replacement: &str) -> String {
     let start = byte_index(text, range.start);
     let end = byte_index(text, range.end).min(text.len());
@@ -549,5 +624,38 @@ mod tests {
         assert!(formats
             .iter()
             .any(|r| r.start == 21 && r.end == 25 && r.format.bold));
+    }
+
+    #[test]
+    fn lore_hits_find_names_aliases_and_triggers_without_partial_words() {
+        let lore = vec![
+            LoreEntry {
+                key: "X-L001".to_string(),
+                name: "Mira Vale".to_string(),
+                category: "Character".to_string(),
+                aliases: "the cartographer".to_string(),
+                triggers: "Brinehouse, salt key".to_string(),
+                description: String::new(),
+                pinned: false,
+                invented: false,
+            },
+            LoreEntry {
+                key: "X-L002".to_string(),
+                name: "Mira".to_string(),
+                category: "Character".to_string(),
+                aliases: String::new(),
+                triggers: String::new(),
+                description: String::new(),
+                pinned: false,
+                invented: false,
+            },
+        ];
+        let body = "Mira Vale crossed Brinehouse with the salt key. Miras stayed home.";
+        let hits = lore_hits(body, &lore);
+        let words: Vec<&str> = hits
+            .iter()
+            .map(|hit| slice_chars(body, &hit.range))
+            .collect();
+        assert_eq!(words, vec!["Mira Vale", "Brinehouse", "salt key"]);
     }
 }

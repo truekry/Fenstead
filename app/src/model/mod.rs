@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod cover;
 mod docx;
 mod epub;
 mod files;
@@ -33,6 +34,7 @@ mod store;
 mod story;
 mod zip;
 
+pub(crate) use cover::*;
 pub(crate) use docx::*;
 pub(crate) use epub::*;
 pub(crate) use files::*;

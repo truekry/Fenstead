@@ -38,7 +38,10 @@ fn notice(
 #[cfg(debug_assertions)]
 fn requested_debug_view(screenshot_mode: bool) -> String {
     if screenshot_mode {
-        std::env::var("FOLIO_VIEW").unwrap_or_default()
+        std::env::var("FENSTEAD_VIEW")
+            .ok()
+            .or_else(|| std::env::var("FOLIO_VIEW").ok())
+            .unwrap_or_default()
     } else {
         String::new()
     }
@@ -49,11 +52,67 @@ fn requested_debug_view(_screenshot_mode: bool) -> String {
     String::new()
 }
 
-/// `FOLIO_STORY=2` picks the second story, `FOLIO_CHAPTER=3` the third
-/// chapter. Only read while drawing a screenshot.
+/// Pure view mapping, so a screenshot name has the same meaning every time.
+fn debug_page_for(view: &str) -> Page {
+    if view == "lore-triggers" {
+        Page::Write
+    } else if view == "new-story" {
+        Page::NewStory
+    } else if view == "story-editor" {
+        Page::StoryDetails
+    } else if view.is_empty() || view == "title" || view == "title-empty" {
+        Page::Title
+    } else if view.starts_with("lore") {
+        Page::Lorebook
+    } else if view.contains("settings") {
+        Page::Settings
+    } else if view.contains("prompt") {
+        Page::Settings
+    } else if view.contains("export") {
+        Page::Export
+    } else {
+        Page::Write
+    }
+}
+
+fn debug_tab_for(view: &str) -> Tab {
+    if view.starts_with("find") || view == "replace-confirm" {
+        Tab::Find
+    } else {
+        Tab::Ai
+    }
+}
+
+fn debug_section_for(view: &str) -> SettingsSection {
+    if view.contains("connection")
+        || view.contains("lan")
+        || view.contains("key")
+        || view.contains("model")
+    {
+        SettingsSection::AiSettings
+    } else if view.contains("banned") {
+        SettingsSection::BannedPhrases
+    } else if view.contains("about") {
+        SettingsSection::About
+    } else if view.contains("prompt") {
+        SettingsSection::Prompts
+    } else {
+        SettingsSection::General
+    }
+}
+
+fn trash_open_for(view: &str) -> bool {
+    view.contains("trash")
+}
+
+/// `FENSTEAD_STORY=2` picks the second story, `FENSTEAD_CHAPTER=3` the third
+/// chapter. Only read while drawing a screenshot; `FOLIO_*` still works.
 #[cfg(debug_assertions)]
 fn screenshot_index(name: &str) -> Option<usize> {
-    let value: usize = std::env::var(name).ok()?.trim().parse().ok()?;
+    let value = std::env::var(format!("FENSTEAD_{name}"))
+        .ok()
+        .or_else(|| std::env::var(format!("FOLIO_{name}")).ok())?;
+    let value: usize = value.trim().parse().ok()?;
     Some(value.max(1) - 1)
 }
 
@@ -66,22 +125,27 @@ impl FolioApp {
         });
         crate::crash::note("startup");
         let screenshot_mode = shot.is_some();
+        let mut cover_dir = None;
         let (mut library, store, load_report) = if shot.is_some() {
             // A screenshot may use the local test bench read-only: set
-            // FOLIO_DATA_DIR. Without it the built-in sample keeps the check
+            // FENSTEAD_DATA_DIR. Without it the built-in sample keeps the check
             // stable and independent of the author's library.
-            let bench = std::env::var("FOLIO_DATA_DIR")
+            let bench = std::env::var("FENSTEAD_DATA_DIR")
                 .ok()
+                .or_else(|| std::env::var("FOLIO_DATA_DIR").ok())
                 .map(|dir| dir.trim().to_string())
                 .filter(|dir| !dir.is_empty());
             if let Some(dir) = bench {
-                let (library, _read_only, report) = Store::open(std::path::Path::new(&dir));
+                let path = std::path::Path::new(&dir);
+                let (library, _read_only, report) = Store::open(path);
+                cover_dir = Some(path.to_path_buf());
                 (library, None, report)
             } else {
                 (Library::sample(), None, crate::model::LoadReport::default())
             }
         } else {
             let (library, store, report) = Store::open(&crate::model::data_dir());
+            cover_dir = Some(store.dir().to_path_buf());
             (library, Some(store), report)
         };
         // Publish the wake-up socket for this data folder. The guard from
@@ -103,7 +167,7 @@ impl FolioApp {
             }) {
                 // The folder lock still protects the books; only the focus
                 // request is lost.
-                eprintln!("Folio cannot wake a second start: {error}");
+                eprintln!("Fenstead cannot wake a second start: {error}");
             }
             Some(flag)
         };
@@ -112,10 +176,10 @@ impl FolioApp {
         #[cfg(debug_assertions)]
         if screenshot_mode {
             // Navigate like a click would: a story, then a chapter.
-            if let Some(index) = screenshot_index("FOLIO_STORY") {
+            if let Some(index) = screenshot_index("STORY") {
                 library.active_story = index.min(library.stories.len().saturating_sub(1));
             }
-            if let Some(index) = screenshot_index("FOLIO_CHAPTER") {
+            if let Some(index) = screenshot_index("CHAPTER") {
                 if let Some(story) = library.stories.get_mut(library.active_story) {
                     story.open_chapter = index.min(story.chapters.len().saturating_sub(1));
                 }
@@ -139,13 +203,14 @@ impl FolioApp {
         // Handy for checking a particular view during development. In every
         // other run this is empty, so no saved setting can be overwritten.
         let debug_view = requested_debug_view(screenshot_mode);
-        // `FOLIO_DESK_WIDTH=640` pins the side panel for screenshot checks.
-        let desk_width = std::env::var("FOLIO_DESK_WIDTH")
+        // `FENSTEAD_DESK_WIDTH=640` pins the side panel for screenshot checks.
+        let desk_width = std::env::var("FENSTEAD_DESK_WIDTH")
             .ok()
+            .or_else(|| std::env::var("FOLIO_DESK_WIDTH").ok())
             .and_then(|value| value.trim().parse::<f32>().ok())
             .filter(|width| (DESK_MIN_WIDTH..=DESK_MAX_WIDTH).contains(width))
             .unwrap_or(378.0);
-        if debug_view == "empty" {
+        if debug_view == "empty" || debug_view == "title-empty" {
             library.stories.clear();
         } else if debug_view == "no-chapters" {
             if let Some(story) = library.stories.first_mut() {
@@ -200,18 +265,19 @@ impl FolioApp {
                 }),
             _ => None,
         };
-        let (story_title_draft, story_premise_draft, story_editor_story_id) =
+        let (story_title_draft, story_premise_draft, story_setup_draft, story_editor_story_id) =
             if debug_view == "story-editor" {
                 match library.stories.get(active_story) {
                     Some(story) => (
                         story.title.clone(),
                         story.premise.clone(),
+                        story.setup.clone(),
                         Some(story.key.clone()),
                     ),
-                    None => (String::new(), String::new(), None),
+                    None => (String::new(), String::new(), StorySetup::default(), None),
                 }
             } else {
-                (String::new(), String::new(), None)
+                (String::new(), String::new(), StorySetup::default(), None)
             };
         let chapter_editor = if debug_view == "chapter-editor" {
             library
@@ -227,7 +293,10 @@ impl FolioApp {
         } else {
             None
         };
-        let export_dir = if library.export_dir.trim().is_empty() {
+        let export_dir = if debug_view == "export" {
+            // A neutral example path for the screenshots, not this machine's.
+            "C:\\Users\\you\\Documents\\Fenstead".to_string()
+        } else if library.export_dir.trim().is_empty() {
             crate::model::default_export_dir().display().to_string()
         } else {
             library.export_dir.clone()
@@ -253,17 +322,9 @@ impl FolioApp {
             ExportKind::Chapters
         };
         // One debug view at a time: whichever panel a screenshot asks for.
-        let debug_tab = match debug_view.as_str() {
-            "lore" => Tab::Lore,
-            "settings" | "settings-lan" | "settings-key" => Tab::Settings,
-            "prompts" | "prompt-layout" => Tab::Prompts,
-            "summary-popup" | "summary-streaming" => Tab::Summary,
-            "find" | "find-replace" | "find-jump" | "replace-confirm" => Tab::Find,
-            "export" | "export-txt" | "export-done" | "export-pdf" | "export-docx"
-            | "export-epub" | "export-overwrite" => Tab::Export,
-            "trash" | "trash-empty" => Tab::Trash,
-            _ => Tab::Ai,
-        };
+        let debug_page = debug_page_for(&debug_view);
+        let debug_tab = debug_tab_for(&debug_view);
+        let trash_open = trash_open_for(&debug_view);
         let trash = store
             .as_ref()
             .map(|store| super::stories::load_trash(store.dir()))
@@ -273,30 +334,36 @@ impl FolioApp {
             .map(|item| item.id().saturating_add(1))
             .max()
             .unwrap_or(1);
+        let debug_section = debug_section_for(&debug_view);
         let mut app = Self {
             library,
             store,
+            cover_dir,
             shot,
             activated,
             active_story,
             active_chapter,
-            right_open: true,
+            page: debug_page,
+            settings_section: debug_section,
+            trash_open,
+            right_open: false,
             right_tab: debug_tab,
             desk_width,
             show_key: false,
-            new_story_open: debug_view == "new-story",
+            banned_draft: String::new(),
             new_story_title: if debug_view == "new-story" {
                 "The Salt Orchard".to_string()
             } else {
                 String::new()
             },
             new_story_premise: String::new(),
+            new_story_setup: StorySetup::default(),
             new_chapter_open: false,
             new_chapter_title: String::new(),
-            story_editor_open: debug_view == "story-editor",
             story_editor_story_id,
             story_title_draft,
             story_premise_draft,
+            story_setup_draft,
             chapter_editor,
             confirm,
             trash,
@@ -307,6 +374,7 @@ impl FolioApp {
             assistant_ask: String::new(),
             lore_search: String::new(),
             system_fonts: crate::fonts::system_fonts(),
+            cover_textures: HashMap::new(),
             lore_filter: "All".to_string(),
             ai_input: String::new(),
             job: None,
@@ -344,6 +412,10 @@ impl FolioApp {
             pending_selection: None,
             editor_selection: None,
             editor_pending_format: None,
+            show_lore_triggers: false,
+            lore_menu_hit: None,
+            lore_focus: None,
+            lore_scroll: false,
             gen_run: None,
             generate_open: false,
             generate_title: String::new(),
@@ -369,7 +441,7 @@ impl FolioApp {
         if debug_view == "settings-lan" {
             // A typical home setup: a LAN address, no key, and
             // the model list the endpoint reported.
-            app.open_tab(Tab::Settings);
+            app.open_settings(SettingsSection::AiSettings);
             app.library.settings.base_url = "192.168.10.20:5001/v1".to_string();
             app.library.settings.api_key.clear();
             app.library.settings.model = "local-model".to_string();
@@ -379,8 +451,27 @@ impl FolioApp {
         }
         if debug_view == "settings-key" {
             // A key already typed, so the Clear key button is on screen.
-            app.open_tab(Tab::Settings);
+            app.open_settings(SettingsSection::AiSettings);
             app.library.settings.api_key = "sk-example-key-that-should-not-be-leaked".to_string();
+        }
+        if debug_view == "settings-banned" {
+            app.open_settings(SettingsSection::BannedPhrases);
+            app.library.settings.banned_phrases = [
+                ("barely above a whisper", true),
+                ("a breath they didn't know they were holding", true),
+                ("little did they know", true),
+                ("a testament to", false),
+                ("the air was thick with", true),
+                ("washed over", false),
+                ("time seemed to slow", true),
+                ("instead of", false),
+            ]
+            .into_iter()
+            .map(|(text, on)| BannedPhrase {
+                text: text.to_string(),
+                on,
+            })
+            .collect();
         }
         if debug_view == "undo-toast" {
             if let Some(story) = app.library.stories.get(app.active_story) {
@@ -399,6 +490,9 @@ impl FolioApp {
                  and your connection. (connection refused)",
                 true,
             );
+        }
+        if debug_view.starts_with("find") {
+            app.open_tab(Tab::Find);
         }
         if debug_view == "find-jump" {
             if let Some(story) = app.library.stories.get(app.active_story) {
@@ -526,6 +620,19 @@ impl FolioApp {
                 });
             }
         }
+        if debug_view == "lore-triggers" {
+            app.show_lore_triggers = true;
+        }
+        if debug_view == "lore-focus" {
+            if let Some(entry) = app
+                .library
+                .stories
+                .get(app.active_story)
+                .and_then(|story| story.lore.get(3))
+            {
+                app.lore_focus = Some(entry.key.clone());
+            }
+        }
         if debug_view == "lore-editor" {
             if let Some(entry_id) = app
                 .library
@@ -537,8 +644,16 @@ impl FolioApp {
                 app.edit_lore(Some(entry_id));
             }
         }
-        if debug_view == "summary-popup" || debug_view == "summary-streaming" {
-            app.open_tab(Tab::Summary);
+        if debug_view == "summary-confirm" {
+            if let Some(story) = app.library.stories.get(app.active_story) {
+                if let Some(chapter) = story.chapters.get(app.active_chapter) {
+                    app.confirm = Some(Confirm::Summarize {
+                        story_id: story.key.clone(),
+                        chapter_id: chapter.key.clone(),
+                        title: chapter.title.clone(),
+                    });
+                }
+            }
         }
         if debug_view == "lore-proposal" {
             // The shape the review window takes after a real pass: an existing
@@ -563,6 +678,7 @@ impl FolioApp {
         if debug_view == "chat-streaming" {
             // A half-written brainstorm answer and a job that never ends, so the
             // live bubble and its follow-scroll are visible.
+            app.open_tab(Tab::Ai);
             if let Some(story) = app.library.stories.get_mut(app.active_story) {
                 if let Some(chapter) = story.chapters.get_mut(app.active_chapter) {
                     let story_id = story.key.clone();
@@ -610,60 +726,6 @@ impl FolioApp {
                     };
                     app.job = Some(Job {
                         kind: JobKind::Proofread { base_hash },
-                        story_id,
-                        chapter_id,
-                        stream,
-                        rx,
-                        cancel: Arc::new(AtomicBool::new(false)),
-                        _started: Instant::now(),
-                    });
-                }
-            }
-        }
-        if debug_view == "summary-streaming" {
-            // A half-written summary and a job that never ends, so the live
-            // block, the word count and Stop are visible.
-            if let Some(story) = app.library.stories.get(app.active_story) {
-                if let Some(chapter) = story.chapters.get(app.active_chapter) {
-                    let story_id = story.key.clone();
-                    let chapter_id = chapter.key.clone();
-                    let source = chapter.body.clone();
-                    let mid = source
-                        .char_indices()
-                        .nth(source.chars().count() / 2)
-                        .map(|(index, _)| index)
-                        .unwrap_or(source.len());
-                    let blocks = vec![0..mid, mid..source.len()];
-                    let asked_title = chapter.title.clone();
-                    let stream = StreamFold {
-                        text: "Mira finds her mother's house sealed with a wall of warm \
-stones, and a boy at the gate hands her a key that is too large for any door. The key \
-opens the garden gate instead."
-                            .to_string(),
-                        ..Default::default()
-                    };
-                    let (tx, rx) = mpsc::channel::<StreamEvent>();
-                    // Keep the sender alive: no Done is ever sent.
-                    std::mem::forget(tx);
-                    app.summary_run = Some(SummaryRun {
-                        story_id: story_id.clone(),
-                        chapter_id: chapter_id.clone(),
-                        base_len: source.chars().count(),
-                        base_hash: crate::model::content_hash(&source),
-                        source,
-                        blocks,
-                        next: 0,
-                        parts: Vec::new(),
-                        attempts: 0,
-                    });
-                    app.summary_batch = Some(SummaryBatch {
-                        total: 1,
-                        asked_title,
-                    });
-                    app.job = Some(Job {
-                        kind: JobKind::Summary {
-                            step: SummaryStep::Block(0),
-                        },
                         story_id,
                         chapter_id,
                         stream,
@@ -747,6 +809,7 @@ opens the garden gate instead."
         if debug_view == "recap" {
             // A window narrow enough that the story-so-far block appears next to
             // the recent summaries.
+            app.open_tab(Tab::Ai);
             app.library.settings.summary_window = 1;
             if let Some(story) = app.library.stories.get_mut(app.active_story) {
                 if story.chapters.len() > 2 {
@@ -758,6 +821,7 @@ opens the garden gate instead."
         if debug_view == "summary-batch" {
             // Three unsummarized chapters and one press: the whole run has to
             // finish in a single frame with the offline writer.
+            app.open_tab(Tab::Ai);
             app.library.settings.summary_window = 1;
             let ready = match app.library.stories.get_mut(app.active_story) {
                 Some(story) if story.chapters.len() > 2 => {
@@ -774,9 +838,65 @@ opens the garden gate instead."
                 app.summarize_chapter(app.active_story, 2);
             }
         }
+        if debug_view == "summary-running" {
+            // A summary in flight, shown in the chapter dialog. The channel is
+            // kept open so the screenshot catches the live block, not an end.
+            let snapshot = app.library.stories.get(app.active_story).and_then(|story| {
+                story.chapters.get(2).map(|chapter| {
+                    (
+                        story.key.clone(),
+                        chapter.key.clone(),
+                        chapter.title.clone(),
+                        chapter.summary.clone(),
+                        chapter.body.clone(),
+                    )
+                })
+            });
+            if let Some((story_id, chapter_id, title, summary, source)) = snapshot {
+                let len = source.chars().count();
+                let hash = crate::model::content_hash(&source);
+                let bytes = source.len();
+                app.chapter_editor = Some(ChapterDraft {
+                    story_id: story_id.clone(),
+                    chapter_id: chapter_id.clone(),
+                    title,
+                    summary,
+                });
+                app.summary_run = Some(SummaryRun {
+                    story_id: story_id.clone(),
+                    chapter_id: chapter_id.clone(),
+                    source,
+                    blocks: vec![0..bytes],
+                    next: 0,
+                    parts: Vec::new(),
+                    base_len: len,
+                    base_hash: hash,
+                    attempts: 0,
+                });
+                let (tx, rx) = mpsc::channel();
+                std::mem::forget(tx);
+                app.job = Some(Job {
+                    kind: JobKind::Summary {
+                        step: SummaryStep::Block(0),
+                    },
+                    story_id,
+                    chapter_id,
+                    stream: StreamFold {
+                        text: "Mira returns to Brinehouse and finds the harbour empty. Wren gives her her mother's map.".to_string(),
+                        error: None,
+                        done: false,
+                        progress: None,
+                    },
+                    rx,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    _started: Instant::now(),
+                });
+            }
+        }
         if debug_view == "chapter-chat" || debug_view == "chapter-chat-other" {
             // One conversation per chapter: each chapter keeps its own, and a
             // long one has already folded its oldest turns into a memory.
+            app.open_tab(Tab::Ai);
             let other = debug_view == "chapter-chat-other";
             if let Some(story) = app.library.stories.get_mut(app.active_story) {
                 if story.chapters.len() > 1 {
@@ -1037,8 +1157,10 @@ opens the garden gate instead."
             // A real run against a throwaway local endpoint, for testing the
             // lamp without touching the saved library.
             "probe-live" => {
-                app.library.settings.base_url = std::env::var("FOLIO_PROBE_URL")
-                    .unwrap_or_else(|_| "http://127.0.0.1:5099/v1".to_string());
+                app.library.settings.base_url = std::env::var("FENSTEAD_PROBE_URL")
+                    .ok()
+                    .or_else(|| std::env::var("FOLIO_PROBE_URL").ok())
+                    .unwrap_or_else(|| "http://127.0.0.1:5099/v1".to_string());
                 app.library.settings.api_key = "test-key".to_string();
                 app.library.settings.model = "mock-model".to_string();
             }
@@ -1259,10 +1381,12 @@ carrying the smell of cold iron, and the house settled around her as if it had b
         self.active_chapter = self.library.stories[index]
             .open_chapter
             .min(self.library.stories[index].chapters.len().saturating_sub(1));
-        self.close_tab(Tab::Summary);
         self.clear_assistant();
         self.editor_selection = None;
         self.editor_pending_format = None;
+        self.lore_menu_hit = None;
+        self.lore_focus = None;
+        self.lore_scroll = false;
         self.find_index = None;
         self.ai_input.clear();
         // The new chapter brings its own conversation; show the newest turns.
@@ -1279,10 +1403,12 @@ carrying the smell of cold iron, and the house settled around her as if it had b
         }
         self.active_chapter = index;
         self.library.stories[self.active_story].open_chapter = index;
-        self.close_tab(Tab::Summary);
         self.clear_assistant();
         self.editor_selection = None;
         self.editor_pending_format = None;
+        self.lore_menu_hit = None;
+        self.lore_focus = None;
+        self.lore_scroll = false;
         self.find_index = None;
         self.scroll_chat = true;
         self.chat_follow = true;
@@ -1323,10 +1449,10 @@ carrying the smell of cold iron, and the house settled around her as if it had b
             }
         }
         if ctx.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::N)) {
-            self.new_story_open = true;
+            self.open_new_story();
         } else if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::N)) {
             if self.library.stories.is_empty() {
-                self.new_story_open = true;
+                self.open_new_story();
             } else {
                 self.new_chapter_open = true;
                 let count = self
@@ -1422,6 +1548,180 @@ mod tests {
         std::env::set_var("FOLIO_VIEW", "settings-key");
         assert_eq!(requested_debug_view(false), "");
         std::env::remove_var("FOLIO_VIEW");
+    }
+
+    #[test]
+    fn debug_views_route_to_the_expected_page_and_panel() {
+        let cases = [
+            (
+                "title",
+                Page::Title,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            ("", Page::Title, Tab::Ai, SettingsSection::General, false),
+            (
+                "new-story",
+                Page::NewStory,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "write",
+                Page::Write,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "lore-triggers",
+                Page::Write,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "lore",
+                Page::Lorebook,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "lorebook",
+                Page::Lorebook,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "lore-focus",
+                Page::Lorebook,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "settings",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "settings-connection",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::AiSettings,
+                false,
+            ),
+            (
+                "settings-lan",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::AiSettings,
+                false,
+            ),
+            (
+                "settings-key",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::AiSettings,
+                false,
+            ),
+            (
+                "settings-model",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::AiSettings,
+                false,
+            ),
+            (
+                "settings-prompts",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::Prompts,
+                false,
+            ),
+            (
+                "settings-data",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "prompt-layout",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::Prompts,
+                false,
+            ),
+            (
+                "settings-banned",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::BannedPhrases,
+                false,
+            ),
+            (
+                "settings-about",
+                Page::Settings,
+                Tab::Ai,
+                SettingsSection::About,
+                false,
+            ),
+            (
+                "story-editor",
+                Page::StoryDetails,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "export-epub",
+                Page::Export,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "trash",
+                Page::Write,
+                Tab::Ai,
+                SettingsSection::General,
+                true,
+            ),
+            (
+                "summary-confirm",
+                Page::Write,
+                Tab::Ai,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "find",
+                Page::Write,
+                Tab::Find,
+                SettingsSection::General,
+                false,
+            ),
+            (
+                "replace-confirm",
+                Page::Write,
+                Tab::Find,
+                SettingsSection::General,
+                false,
+            ),
+        ];
+        for (view, page, tab, section, trash) in cases {
+            assert_eq!(debug_page_for(view), page, "page for {view:?}");
+            assert_eq!(debug_tab_for(view), tab, "tab for {view:?}");
+            assert_eq!(debug_section_for(view), section, "section for {view:?}");
+            assert_eq!(trash_open_for(view), trash, "trash for {view:?}");
+        }
     }
 
     #[test]

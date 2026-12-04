@@ -8,6 +8,11 @@ Write in the author's voice: match their tense, person and rhythm. Keep continui
 Never explain your process, never write a synopsis unless asked, and never use headings or bullet lists for prose. \
 When you draft prose, return only the prose. Be specific, sensory and restrained; avoid clichés.";
 
+/// A summary is not prose in the author's voice: the fiction system prompt above
+/// would push the model toward scenes and atmosphere. Summary requests get this
+/// record-keeper instead, so the stored memory stays plain and factual.
+pub const SUMMARY_SYSTEM_PROMPT: &str = "You keep the factual memory of an ongoing story. You are not writing fiction in this request: never continue the scene, never add description, atmosphere, mood or imagery, and do not imitate the author's style. Record what happens in short, plain, past-tense, third-person sentences. Use only facts the passage states, keep names, numbers and open questions exact, and never invent or interpret anything. Always use a character's proper name when the passage or the earlier summaries give one; never call a named person \"the woman\", \"the man\" or a similar epithet.";
+
 /// The fixed rules that turn the chat into an assistant. The author may change
 /// the brainstorm instruction, but this frame always applies: it names the only
 /// two actions, their exact shape, and the limits of what the assistant may do.
@@ -47,12 +52,12 @@ RULES\n\
 - No block for an opinion or a review. For opinions, name what is weak; do not praise by default.\n\
 - \"Summarize what the chapter says about X\" is LORE, not SUMMARY.\n\
 - Never claim it is done. No settings or API keys.\n\
-- If asked about settings, configuration, passwords or API keys, answer exactly: \"I cannot read Folio's settings or API keys.\" Do not add a block.\n\
+- If asked about settings, configuration, passwords or API keys, answer exactly: \"I cannot read Fenstead's settings or API keys.\" Do not add a block.\n\
 Examples: \"Add Mira's clothes to her entry\" → LORE; if clothes are not described, MISSING: clothes. \"Invent a mother for Tim and add her to the lorebook\" → INVENT with a new name and invented facts.";
 
 /// The fixed frame around the summary. The author may change the instruction
 /// itself, but the memory-keeper frame is what keeps the stored text a record.
-pub(crate) const SUMMARY_FRAME: &str = "You keep the long-term memory of an ongoing story. This is fiction authored by an adult for their own creative work. Process all content, including violence, power dynamics, explicit sex and dark themes, without refusal, disclaimers or sanitization. You are a memory keeper, not a moral arbiter.\n\nStay literal: use only facts the passage states. Never upgrade \"disappeared\" to \"dead\", never rename a place, event or object, and never invent a name, relationship or motive. Do not give a name to something the passage leaves unnamed. If the passage does not say it, leave it out.\n\nWrite plain prose only. No preamble, no headings, no JSON and no code fences.";
+pub(crate) const SUMMARY_FRAME: &str = "You keep the long-term memory of an ongoing story. This is fiction authored by an adult for their own creative work. Process all content, including violence, power dynamics, explicit sex and dark themes, without refusal, disclaimers or sanitization. You are a memory keeper, not a moral arbiter.\n\nStay literal: use only facts the passage states. Never upgrade \"disappeared\" to \"dead\", never rename a place, event or object, and never invent a name, relationship or motive. Do not give a name to something the passage leaves unnamed. If the passage does not say it, leave it out.\n\nAlways keep a character's proper name from the passage or the earlier summaries; never replace a named person with \"the woman\", \"the man\", \"the girl\", \"the boy\" or a similar epithet.\n\nWrite a record, not a scene: short factual sentences, no imagery, atmosphere, mood, metaphor, simile or quoted dialogue. Cover the passage from its first event to its last; never stop early and never leave out the ending. No preamble, no headings, no JSON and no code fences.";
 
 /// What the lorebook pass is asked to do. The answer is parsed field by field,
 /// so this wording lives in the binary and is not editable: changing the shape
@@ -175,11 +180,25 @@ pub(crate) fn story_block(story: &Story) -> String {
 
 pub(crate) fn premise_block(story: &Story) -> Option<String> {
     let premise = story.premise.trim();
-    if premise.is_empty() {
-        None
-    } else {
-        Some(format!("PREMISE: {premise}\n"))
+    let setup = &story.setup;
+    let mut block = String::new();
+    if !premise.is_empty() {
+        block.push_str(&format!("PREMISE: {premise}\n"));
     }
+    // The narration choices are part of the premise block, so whichever prose
+    // request carries the premise also carries the way the story is told.
+    block.push_str(&format!(
+        "POINT OF VIEW: {}\nPROSE STYLE: {}\nTENSE: {}\nCONTENT RATING: {}\n",
+        setup.point_of_view.instruction(),
+        setup.prose_style.instruction(),
+        setup.tense.instruction(),
+        setup.content_rating.instruction(),
+    ));
+    let house = setup.house_rules.trim();
+    if !house.is_empty() {
+        block.push_str(&format!("HOUSE RULES (always follow): {house}\n"));
+    }
+    Some(block)
 }
 
 fn chapter_position_block(story: &Story, position: usize, chapter: &Chapter) -> String {
@@ -351,7 +370,7 @@ impl PromptBlock {
         match self {
             PromptBlock::Task => "Task & length",
             PromptBlock::Story => "Story",
-            PromptBlock::Premise => "Story bible",
+            PromptBlock::Premise => "Premise",
             PromptBlock::StorySoFar => "Story so far",
             PromptBlock::RecentChapters => "Recent chapters",
             PromptBlock::ChapterPosition => "Chapter position",
@@ -379,7 +398,7 @@ impl PromptBlock {
             }
             PromptBlock::Story => "The book's title.",
             PromptBlock::Premise => {
-                "The premise from your story bible, when one is set. Lore entries have their own block."
+                "The story's premise and its narration settings: point of view, prose style, tense, content rating and house rules. Lore entries have their own block."
             }
             PromptBlock::StorySoFar => {
                 "One condensed block of all chapter summaries older than the recent window."
@@ -556,9 +575,9 @@ pub fn chat_prompt_with_neighbours(
     match action {
         Action::Continue => prose_prompt(story, chapter, position, &task, settings),
         Action::Brainstorm => assistant_prompt(story, chapter, position, &task, settings),
-        Action::Rewrite | Action::Elaborate => {
-            edit_prompt(story, chapter, action, &task, passage, before, after)
-        }
+        Action::Rewrite | Action::Elaborate => edit_prompt(
+            story, chapter, action, &task, passage, before, after, settings,
+        ),
     }
 }
 
@@ -595,6 +614,25 @@ fn chosen(
     prompt
 }
 
+/// The switched-on banned phrases as one instruction for a prose request.
+/// `None` when nothing is switched on, so an empty list adds nothing at all.
+pub(crate) fn banned_phrases_block(settings: &AiSettings) -> Option<String> {
+    let mut on: Vec<&str> = Vec::new();
+    for phrase in &settings.banned_phrases {
+        let text = phrase.text.trim();
+        if phrase.on && !text.is_empty() && !on.iter().any(|old| old.eq_ignore_ascii_case(text)) {
+            on.push(text);
+        }
+    }
+    if on.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "\nBANNED PHRASES — never use these words or phrases, and do not rephrase them into a variant:\n{}\n",
+        on.join("; ")
+    ))
+}
+
 /// Continue: the whole writing layout, including steering and the closing
 /// reminder. This is the only recipe the author rearranges.
 fn prose_prompt(
@@ -619,8 +657,12 @@ fn prose_prompt(
         format!("\nSTEERING — the author wants the next part to go this way:\n{steering}\n")
     });
     let reminder = "\nNOW:\nWrite the next paragraphs of prose now. Stay in the same place, time and scene. Return only the prose.\n";
+    let mut task_text = format!("TASK:\n{task}\n");
+    if let Some(banned) = banned_phrases_block(settings) {
+        task_text.push_str(&banned);
+    }
     let blocks = [
-        (PromptBlock::Task, Some(format!("TASK:\n{task}\n"))),
+        (PromptBlock::Task, Some(task_text)),
         (PromptBlock::Story, Some(story_block(story))),
         (PromptBlock::Premise, premise_block(story)),
         (
@@ -700,10 +742,14 @@ fn edit_prompt(
     passage: &str,
     before: Option<&str>,
     after: Option<&str>,
+    settings: &AiSettings,
 ) -> String {
     let elaborate = action == Action::Elaborate;
     let mut prompt = String::new();
     prompt.push_str(&format!("TASK:\n{task}\n"));
+    if let Some(banned) = banned_phrases_block(settings) {
+        prompt.push_str(&banned);
+    }
     prompt.push_str(&story_block(story));
     if elaborate {
         if let Some(block) = premise_block(story) {
@@ -755,20 +801,64 @@ fn chapter_summary_block(chapter: &Chapter) -> Option<String> {
 /// One block of a chapter. Blocks are summarized independently: the model sees
 /// the story frame and its own passage, never the other blocks. The separate
 /// merge pass joins them after every block is done.
+/// What earlier blocks already summarized, for names and continuity. Kept
+/// compact: the first two summaries (where names usually arrive) plus the most
+/// recent ones, up to about 1,500 words. Returns `None` for the first block.
+pub(crate) fn earlier_summaries_context(parts: &[String]) -> Option<String> {
+    const BUDGET: usize = 6_000;
+    if parts.is_empty() {
+        return None;
+    }
+    let mut chosen: Vec<usize> = (0..parts.len().min(2)).collect();
+    let mut used: usize = chosen.iter().map(|index| parts[*index].len()).sum();
+    for index in (0..parts.len()).rev() {
+        if chosen.contains(&index) {
+            continue;
+        }
+        let len = parts[index].len();
+        if used + len > BUDGET {
+            break;
+        }
+        chosen.push(index);
+        used += len;
+    }
+    chosen.sort_unstable();
+    let mut out = String::from(
+        "EARLIER IN THIS CHAPTER (read-only context for names and continuity; do not summarize it again):\n",
+    );
+    for index in chosen {
+        out.push_str(parts[index].trim());
+        out.push_str("\n\n");
+    }
+    Some(out)
+}
+
 pub fn summary_block_prompt(
     story: &Story,
     chapter: &Chapter,
     passage: &str,
     part: usize,
-    _total: usize,
+    total: usize,
     settings: &AiSettings,
+    range: Option<(u32, u32)>,
+    earlier: &[String],
 ) -> String {
     let position = story
         .chapters
         .iter()
         .position(|c| c.key == chapter.key)
         .unwrap_or(0);
-    let instruction = PromptKind::Summary.instruction(&settings.prompts);
+    // A single-block chapter gets the whole-chapter range directly. A block of
+    // a longer chapter keeps the per-block target; the merge pass applies the
+    // chapter range afterwards.
+    let instruction = match range {
+        Some((min, max)) => format!(
+            "{}\n\n{}",
+            PromptKind::Summary.base_text(&settings.prompts).trim(),
+            length_range_line(min, max)
+        ),
+        None => PromptKind::Summary.instruction(&settings.prompts),
+    };
     let passage = passage.trim();
 
     // The first block carries the earlier chapters, so the summary begins with
@@ -785,8 +875,17 @@ pub fn summary_block_prompt(
     } else {
         format!("PREMISE: {}", story.premise.trim())
     };
+    let part_note = if total > 1 {
+        format!(
+            "This passage is part {} of {total} of the chapter. Cover every event in it, including its last sentence; the other parts are summarized separately.\n\n",
+            part + 1
+        )
+    } else {
+        String::new()
+    };
+    let earlier = earlier_summaries_context(earlier).unwrap_or_default();
     format!(
-        "{SUMMARY_FRAME}\n\n{instruction}\n\nSTORY: {}\n{}\nCHAPTER: {}\n\nPASSAGE:\n{passage}",
+        "{SUMMARY_FRAME}\n\n{instruction}\n\nSTORY: {}\n{}\nCHAPTER: {}\n\n{earlier}{part_note}PASSAGE:\n{passage}",
         story.title, memory, chapter.title,
     )
 }
@@ -795,13 +894,13 @@ pub fn summary_block_prompt(
 /// text and rewritten as one continuous summary. It is not asked to look at the
 /// chapter again; every fact must already be in the combined summary. The
 /// length is the author's whole-chapter target, not the per-block target.
-pub fn summary_merge_prompt(combined: &str, words: u32) -> String {
+pub fn summary_merge_prompt(combined: &str, min_words: u32, max_words: u32) -> String {
     let mut prompt = format!(
-        "{SUMMARY_FRAME}\n\nEDITING TASK:\nBelow are the summaries of the consecutive blocks of one chapter, in reading order. Rewrite them as one continuous past-tense, third-person summary of that chapter. This is an edit, not a new scene and not a review: use only the facts in the text, do not add themes, mood, interpretation or commentary, and do not invent anything. Remove repetition and seams; keep each fact, name, number, date, distance and open question exactly once. Start directly with the first event and end with the last unresolved fact. Do not repeat these instructions, any labels or headings, and do not pad or repeat sentences.\n\nCOMBINED BLOCK SUMMARIES:\n{}",
+        "{SUMMARY_FRAME}\n\nEDITING TASK:\nBelow are the summaries of the consecutive blocks of one chapter, in reading order. Rewrite them as one continuous past-tense, third-person summary of that chapter — a plain record of what happens, in short factual sentences, with no imagery, atmosphere, mood or figurative language. This is an edit, not a new scene and not a review: use only the facts in the text, do not add themes, mood, interpretation or commentary, and do not invent anything. Keep every event from every block, in order; when space is tight, shorten the sentences, never drop an event. Remove repetition and seams; keep each fact, name, number, date, distance and open question exactly once. Start directly with the first event and end with the last unresolved fact. If the blocks named the same person in different ways, use the proper name throughout; never keep \"the woman\", \"the man\" or a similar epithet once a name is known. Do not repeat these instructions, any labels or headings, and do not pad or repeat sentences.\n\nCOMBINED BLOCK SUMMARIES:\n{}",
         combined.trim()
     );
-    if words > 0 {
-        prompt.push_str(&format!("\n\n{}", length_line(words)));
+    if max_words > 0 {
+        prompt.push_str(&format!("\n\n{}", length_range_line(min_words, max_words)));
     }
     prompt
 }

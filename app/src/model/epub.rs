@@ -4,7 +4,13 @@
 use super::*;
 use std::fmt::Write as _;
 
+#[cfg(test)]
 pub(crate) fn epub_parts(story: &Story) -> Vec<(String, Vec<u8>)> {
+    epub_parts_with_cover(story, None)
+}
+
+pub(crate) fn epub_parts_with_cover(story: &Story, cover: Option<&[u8]>) -> Vec<(String, Vec<u8>)> {
+    let has_cover = cover.is_some();
     let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
 
     // mimetype must be first.
@@ -28,18 +34,28 @@ pub(crate) fn epub_parts(story: &Story) -> Vec<(String, Vec<u8>)> {
 
     parts.push((
         "OEBPS/content.opf".to_string(),
-        content_opf(story, &identifier).into_bytes(),
+        content_opf(story, &identifier, has_cover).into_bytes(),
     ));
-    parts.push(("OEBPS/nav.xhtml".to_string(), nav_xhtml(story).into_bytes()));
+    parts.push((
+        "OEBPS/nav.xhtml".to_string(),
+        nav_xhtml(story, has_cover).into_bytes(),
+    ));
     parts.push((
         "OEBPS/toc.ncx".to_string(),
-        toc_ncx(story, &identifier).into_bytes(),
+        toc_ncx(story, &identifier, has_cover).into_bytes(),
     ));
     parts.push(("OEBPS/styles.css".to_string(), styles_css().into_bytes()));
     parts.push((
         "OEBPS/title.xhtml".to_string(),
         title_xhtml(story).into_bytes(),
     ));
+    if let Some(cover) = cover {
+        parts.push(("OEBPS/cover.jpg".to_string(), cover.to_vec()));
+        parts.push((
+            "OEBPS/cover.xhtml".to_string(),
+            cover_xhtml(story).into_bytes(),
+        ));
+    }
 
     for (i, chapter) in story.chapters.iter().enumerate() {
         let name = format!("OEBPS/chapter-{:03}.xhtml", i + 1);
@@ -79,7 +95,7 @@ fn container_xml() -> String {
     )
 }
 
-fn content_opf(story: &Story, identifier: &str) -> String {
+fn content_opf(story: &Story, identifier: &str, has_cover: bool) -> String {
     let mut s = String::new();
     let _ = write!(s, "{}", xml_decl());
     s.push('\n');
@@ -97,12 +113,21 @@ fn content_opf(story: &Story, identifier: &str) -> String {
         esc(identifier)
     );
     s.push_str("    <meta property=\"dcterms:modified\">2026-12-01T00:00:00Z</meta>\n");
+    if has_cover {
+        s.push_str("    <meta name=\"cover\" content=\"cover-image\"/>\n");
+    }
     s.push_str("  </metadata>\n");
 
     s.push_str("  <manifest>\n");
     s.push_str("    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n");
     s.push_str("    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n");
     s.push_str("    <item id=\"css\" href=\"styles.css\" media-type=\"text/css\"/>\n");
+    if has_cover {
+        s.push_str("    <item id=\"cover-image\" href=\"cover.jpg\" media-type=\"image/jpeg\" properties=\"cover-image\"/>\n");
+        s.push_str(
+            "    <item id=\"cover\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
+        );
+    }
     s.push_str(
         "    <item id=\"title\" href=\"title.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
     );
@@ -117,17 +142,23 @@ fn content_opf(story: &Story, identifier: &str) -> String {
     s.push_str("  </manifest>\n");
 
     s.push_str("  <spine toc=\"ncx\">\n");
+    if has_cover {
+        s.push_str("    <itemref idref=\"cover\"/>\n");
+    }
     s.push_str("    <itemref idref=\"title\"/>\n");
     s.push_str("    <itemref idref=\"nav\"/>\n");
     for i in 0..story.chapters.len() {
         let _ = writeln!(s, "    <itemref idref=\"chapter-{:03}\"/>", i + 1);
     }
     s.push_str("  </spine>\n");
+    if has_cover {
+        s.push_str("  <guide>\n    <reference type=\"cover\" title=\"Cover\" href=\"cover.xhtml\"/>\n  </guide>\n");
+    }
     s.push_str("</package>\n");
     s
 }
 
-fn nav_xhtml(story: &Story) -> String {
+fn nav_xhtml(story: &Story, has_cover: bool) -> String {
     let mut s = String::new();
     let _ = write!(s, "{}", xml_decl());
     s.push('\n');
@@ -139,6 +170,9 @@ fn nav_xhtml(story: &Story) -> String {
     s.push_str("  <link rel=\"stylesheet\" type=\"text/css\" href=\"styles.css\"/>\n");
     s.push_str("</head>\n<body>\n");
     s.push_str("<nav epub:type=\"toc\" id=\"toc\"><ol>");
+    if has_cover {
+        s.push_str("<li><a href=\"cover.xhtml\">Cover</a></li>");
+    }
     if !story.chapters.is_empty() {
         // Front matter first, so the title page and the contents are not
         // listed as part of chapter one.
@@ -159,7 +193,7 @@ fn nav_xhtml(story: &Story) -> String {
     s
 }
 
-fn toc_ncx(story: &Story, identifier: &str) -> String {
+fn toc_ncx(story: &Story, identifier: &str, has_cover: bool) -> String {
     let mut s = String::new();
     let _ = write!(s, "{}", xml_decl());
     s.push('\n');
@@ -180,21 +214,35 @@ fn toc_ncx(story: &Story, identifier: &str) -> String {
         esc(&story.title)
     );
     s.push_str("  <navMap>\n");
+    let mut play_order = 1;
+    if has_cover {
+        let _ = writeln!(
+            s,
+            "    <navPoint id=\"navPoint-cover\" playOrder=\"{play_order}\">\n\
+             <navLabel><text>Cover</text></navLabel>\n\
+             <content src=\"cover.xhtml\"/>\n\
+             </navPoint>"
+        );
+        play_order += 1;
+    }
     if !story.chapters.is_empty() {
         let _ = writeln!(
             s,
-            "    <navPoint id=\"navPoint-title\" playOrder=\"1\">\n\
+            "    <navPoint id=\"navPoint-title\" playOrder=\"{play_order}\">\n\
              <navLabel><text>Title Page</text></navLabel>\n\
              <content src=\"title.xhtml\"/>\n\
              </navPoint>\n\
-             <navPoint id=\"navPoint-contents\" playOrder=\"2\">\n\
+             <navPoint id=\"navPoint-contents\" playOrder=\"{}\">\n\
              <navLabel><text>Contents</text></navLabel>\n\
              <content src=\"nav.xhtml\"/>\n\
-             </navPoint>"
+             </navPoint>",
+            play_order + 1
         );
+        play_order += 2;
     }
     for (i, ch) in story.chapters.iter().enumerate() {
-        let order = i + 3;
+        let order = play_order;
+        play_order += 1;
         let _ = writeln!(
             s,
             "    <navPoint id=\"navPoint-{}\" playOrder=\"{}\">\n\
@@ -219,8 +267,28 @@ fn styles_css() -> String {
      p { margin: 0 0 0.8em; text-indent: 1em; }\n\
      strong { font-weight: bold; }\n\
      em { font-style: italic; }\n\
-     u { text-decoration: underline; }\n"
+     u { text-decoration: underline; }\n\
+     body.cover { margin: 0; padding: 0; text-align: center; }\n\
+     body.cover img { max-width: 100%; max-height: 100%; }\n"
         .to_string()
+}
+
+fn cover_xhtml(story: &Story) -> String {
+    let mut s = String::new();
+    let _ = write!(s, "{}", xml_decl());
+    s.push('\n');
+    s.push_str("<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n");
+    s.push_str("<head>\n");
+    let _ = writeln!(s, "  <title>Cover — {}</title>", esc(&story.title));
+    s.push_str("  <link rel=\"stylesheet\" type=\"text/css\" href=\"styles.css\"/>\n");
+    s.push_str("</head>\n<body class=\"cover\">\n");
+    let _ = writeln!(
+        s,
+        "  <img src=\"cover.jpg\" alt=\"Cover of {}\"/>",
+        esc(&story.title)
+    );
+    s.push_str("</body>\n</html>\n");
+    s
 }
 
 fn title_xhtml(story: &Story) -> String {
@@ -409,6 +477,57 @@ mod tests {
         )
         .unwrap();
         assert!(title_part.contains("A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;"));
+    }
+
+    #[test]
+    fn a_cover_is_the_first_spine_item_and_has_its_own_page() {
+        let story = crate::model::Library::sample().stories[0].clone();
+        let jpeg = b"\xFF\xD8\xFF\xD9";
+        let parts = epub_parts_with_cover(&story, Some(jpeg));
+        let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
+        assert!(names.contains(&"OEBPS/cover.jpg"));
+        assert!(names.contains(&"OEBPS/cover.xhtml"));
+
+        let cover = parts
+            .iter()
+            .find(|(name, _)| name == "OEBPS/cover.jpg")
+            .unwrap();
+        assert_eq!(cover.1, jpeg);
+
+        let opf = String::from_utf8(
+            parts
+                .iter()
+                .find(|(name, _)| name == "OEBPS/content.opf")
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap();
+        assert!(opf.contains("properties=\"cover-image\""));
+        assert!(opf.contains("<itemref idref=\"cover\"/>"));
+        assert!(opf.find("idref=\"cover\"").unwrap() < opf.find("idref=\"title\"").unwrap());
+
+        let nav = String::from_utf8(
+            parts
+                .iter()
+                .find(|(name, _)| name == "OEBPS/nav.xhtml")
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap();
+        assert!(nav.contains("<a href=\"cover.xhtml\">Cover</a>"));
+
+        let ncx = String::from_utf8(
+            parts
+                .iter()
+                .find(|(name, _)| name == "OEBPS/toc.ncx")
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap();
+        assert!(ncx.contains("<text>Cover</text>"));
     }
 
     #[test]

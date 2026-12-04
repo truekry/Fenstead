@@ -25,7 +25,7 @@ impl FolioApp {
                     .map(|story| story.title.clone())
                     .unwrap_or_default()
             });
-        self.open_tab(Tab::Export);
+        self.open_page(Page::Export);
     }
 
     /// The name the files are written under: what the author typed, or the
@@ -84,13 +84,18 @@ impl FolioApp {
         }
         let name = self.export_file_stem();
         let kind = self.export_kind;
+        let cover = self.cover_bytes_for(&story);
         let result = match kind {
-            ExportKind::Pdf => crate::model::export_pdf(&story, &name, &dir).map(|path| vec![path]),
+            ExportKind::Pdf => {
+                crate::model::export_pdf_with_cover(&story, &name, &dir, cover.as_deref())
+                    .map(|path| vec![path])
+            }
             ExportKind::Docx => {
                 crate::model::export_docx(&story, &name, &dir).map(|path| vec![path])
             }
             ExportKind::Epub => {
-                crate::model::export_epub(&story, &name, &dir).map(|path| vec![path])
+                crate::model::export_epub_with_cover(&story, &name, &dir, cover.as_deref())
+                    .map(|path| vec![path])
             }
             ExportKind::Chapters => crate::model::export_chapters(&story, &name, &dir),
         };

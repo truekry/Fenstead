@@ -34,7 +34,7 @@ pub enum Look {
 impl Look {
     pub const ALL: [Look; 3] = [Look::White, Look::Paper, Look::Corpo];
 
-    /// The name stored in `library.json` and accepted by `FOLIO_THEME`.
+    /// The name stored in `library.json` and accepted by `FENSTEAD_THEME`.
     pub fn name(self) -> &'static str {
         match self {
             Look::White => "white",
@@ -56,7 +56,7 @@ impl Look {
     pub fn note(self) -> &'static str {
         match self {
             Look::White => "Clean and neutral, close to Windows itself.",
-            Look::Paper => "Warm paper and ink — Folio's original writing desk.",
+            Look::Paper => "Warm paper and ink — Fenstead's original writing desk.",
             Look::Corpo => "Graphite and white, tight and modern.",
         }
     }
@@ -271,13 +271,18 @@ pub fn set_look(look: Look) {
     );
 }
 
-/// The colours in use right now.
-pub fn palette() -> &'static Palette {
-    match look() {
+/// The colours of one look, used by the settings previews.
+pub fn palette_for(look: Look) -> &'static Palette {
+    match look {
         Look::White => &WHITE,
         Look::Paper => &PAPER,
         Look::Corpo => &CORPO,
     }
+}
+
+/// The colours in use right now.
+pub fn palette() -> &'static Palette {
+    palette_for(look())
 }
 
 /// Short names for the live palette: `C::paper()` is whatever paper is today.
@@ -371,7 +376,7 @@ pub fn radius(paper: u8) -> CornerRadius {
     CornerRadius::same(scaled.max(2))
 }
 
-/// Install the look named by the library, or by `FOLIO_THEME` when a
+/// Install the look named by the library, or by `FENSTEAD_THEME` when a
 /// screenshot or a check asks for one.
 pub fn install(ctx: &egui::Context, requested: Look, writing_font: Option<&Path>) {
     let look = from_env().unwrap_or(requested);
@@ -410,10 +415,14 @@ fn theme_of(look: Look) -> egui::Theme {
     }
 }
 
-/// `FOLIO_THEME=white|paper|corpo` forces a look for screenshots. `light` and
-/// `dark` stay accepted so older notes keep working.
+/// `FENSTEAD_THEME=white|paper|corpo` forces a look for screenshots. `light` and
+/// `dark` stay accepted so older notes keep working, and `FOLIO_THEME` remains
+/// an alias.
 pub fn from_env() -> Option<Look> {
-    resolve_look(std::env::var("FOLIO_THEME").ok().as_deref())
+    let value = std::env::var("FENSTEAD_THEME")
+        .ok()
+        .or_else(|| std::env::var("FOLIO_THEME").ok());
+    resolve_look(value.as_deref())
 }
 
 fn resolve_look(value: Option<&str>) -> Option<Look> {
@@ -489,21 +498,14 @@ fn style_for(palette: &Palette, look: Look) -> egui::Style {
     visuals.widgets.open.corner_radius = normal;
 
     style.visuals = visuals;
-    let (spacing_x, spacing_y, padding_x, padding_y) = match look {
-        Look::White => (8.0, 7.0, 14.0, 6.0),
-        Look::Paper => (8.0, 7.0, 12.0, 7.0),
-        Look::Corpo => (7.0, 5.0, 11.0, 5.0),
-    };
-    style.spacing.item_spacing = egui::vec2(spacing_x, spacing_y);
-    style.spacing.button_padding = egui::vec2(padding_x, padding_y);
-    style.spacing.menu_margin = egui::Margin::same(if look == Look::Corpo { 6 } else { 8 });
+    // Layout metrics are the same in every look. Only the palette changes, so
+    // switching themes cannot move a single control by a pixel.
+    style.spacing.item_spacing = egui::vec2(8.0, 7.0);
+    style.spacing.button_padding = egui::vec2(12.0, 7.0);
+    style.spacing.menu_margin = egui::Margin::same(8);
     style.spacing.scroll = egui::style::ScrollStyle::solid();
 
-    let (heading, body, button, small, mono) = match look {
-        Look::White => (24.0, 14.0, 13.0, 11.0, 12.5),
-        Look::Paper => (26.0, 14.0, 13.0, 11.0, 12.5),
-        Look::Corpo => (23.0, 13.5, 12.5, 10.5, 12.0),
-    };
+    let (heading, body, button, small, mono) = (26.0, 14.0, 13.0, 11.0, 12.5);
     style.text_styles = [
         (TextStyle::Heading, serif_id(heading)),
         (TextStyle::Body, FontId::new(body, FontFamily::Proportional)),
@@ -786,6 +788,31 @@ mod tests {
             Look::Paper
         );
         assert_eq!(Look::default(), Look::Paper);
+    }
+
+    #[test]
+    fn every_look_keeps_the_same_layout_metrics() {
+        let _turn = turn();
+        let mut layouts = Vec::new();
+        for look in Look::ALL {
+            set_look(look);
+            let style = style_for(palette_for(look), look);
+            layouts.push((
+                style.spacing.item_spacing,
+                style.spacing.button_padding,
+                style.spacing.menu_margin,
+                style.text_styles[&TextStyle::Heading].size,
+                style.text_styles[&TextStyle::Body].size,
+                style.text_styles[&TextStyle::Button].size,
+                style.text_styles[&TextStyle::Small].size,
+                style.text_styles[&TextStyle::Monospace].size,
+            ));
+        }
+        set_look(Look::Paper);
+        assert!(
+            layouts.windows(2).all(|pair| pair[0] == pair[1]),
+            "switching looks must not move the layout: {layouts:?}"
+        );
     }
 
     #[test]

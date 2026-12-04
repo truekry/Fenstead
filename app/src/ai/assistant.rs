@@ -30,7 +30,7 @@ pub struct AssistantReply {
 /// The one sentence the assistant must answer when the author asks about the
 /// app's own configuration. It is also spoken locally, without a request, so a
 /// model can neither leak a key nor dodge the question.
-pub const SECRET_REFUSAL: &str = "I cannot read Folio's settings or API keys.";
+pub const SECRET_REFUSAL: &str = "I cannot read Fenstead's settings or API keys.";
 
 /// Does the question ask for the app's configuration rather than the story?
 /// Kept deliberately narrow: a stray "setting" inside a story question should

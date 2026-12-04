@@ -270,7 +270,6 @@ impl FolioApp {
         {
             chapter.draft = Some(generated_draft("", false));
         }
-        self.close_tab(Tab::Summary);
         self.editor_selection = None;
         self.mark_dirty();
         self.gen_run = Some(GenChapterRun {
@@ -327,7 +326,8 @@ impl FolioApp {
             self.apply_plan_text(&text);
             return;
         }
-        let (rx, cancel) = start_stream(settings, prompt, Vec::new(), String::new(), 0, false);
+        let (rx, cancel) =
+            start_stream(settings, prompt, Vec::new(), String::new(), None, 0, false);
         self.job = Some(Job {
             kind: JobKind::GenerateChapter {
                 step: GenerateStep::Plan,
@@ -388,7 +388,15 @@ impl FolioApp {
             self.apply_block_text(&text);
             return;
         }
-        let (rx, cancel) = start_stream(settings, prompt, Vec::new(), String::new(), words, false);
+        let (rx, cancel) = start_stream(
+            settings,
+            prompt,
+            Vec::new(),
+            String::new(),
+            None,
+            words,
+            false,
+        );
         self.draft_live = Some(LiveDraft {
             story_id: story_id.clone(),
             chapter_id: chapter_id.clone(),
@@ -577,7 +585,6 @@ impl FolioApp {
         }
         if story_index == self.active_story {
             self.active_chapter = self.library.stories[story_index].open_chapter;
-            self.close_tab(Tab::Summary);
             self.editor_selection = None;
         }
         true

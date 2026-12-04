@@ -470,32 +470,31 @@ fn the_desk_says_how_full_the_chapter_conversation_is() {
 }
 
 #[test]
-fn the_settings_say_why_the_key_matters() {
-    // No address: the demo writer answers.
+fn the_settings_note_is_short_and_only_when_needed() {
+    // No address: the top-level note explains the demo writer.
     let empty = AiSettings {
         base_url: String::new(),
         ..Default::default()
     };
-    assert!(endpoint_note(&empty).contains("No address yet"));
+    assert!(endpoint_note(&empty).is_empty());
 
     // A cloud service without a key is the only case that asks for one.
-    let cloud = AiSettings::default();
+    let cloud = AiSettings {
+        base_url: "https://api.openai.com/v1".to_string(),
+        ..Default::default()
+    };
     assert!(
-        endpoint_note(&cloud).contains("needs a key"),
+        endpoint_note(&cloud).contains("API key"),
         "{:?}",
         endpoint_note(&cloud)
     );
 
-    // A server on the home network needs nothing: the key field can stay empty.
+    // A server on the home network needs no explanatory sentence.
     let lan = AiSettings {
         base_url: "192.168.10.20:5001/v1".to_string(),
         ..Default::default()
     };
-    assert!(
-        endpoint_note(&lan).contains("no key needed"),
-        "{:?}",
-        endpoint_note(&lan)
-    );
+    assert!(endpoint_note(&lan).is_empty());
 
     // An https leftover is downgraded for the home network and said so.
     let tls = AiSettings {
@@ -503,7 +502,7 @@ fn the_settings_say_why_the_key_matters() {
         ..Default::default()
     };
     assert!(
-        endpoint_note(&tls).contains("plain HTTP"),
+        endpoint_note(&tls).contains("Plain HTTP"),
         "{:?}",
         endpoint_note(&tls)
     );
@@ -514,7 +513,7 @@ fn the_settings_say_why_the_key_matters() {
         api_key: "sk-test".to_string(),
         ..Default::default()
     };
-    assert!(endpoint_note(&keyed).contains("used with the key"));
+    assert!(endpoint_note(&keyed).is_empty());
 }
 
 #[test]
@@ -522,7 +521,6 @@ fn the_settings_name_the_context_window() {
     assert!(context_line(0).contains("not reported"));
     let known = context_line(8192);
     assert!(known.contains("8192 tokens"), "line was {known:?}");
-    assert!(known.contains("trimmed"));
 }
 
 #[test]
@@ -577,33 +575,11 @@ fn stepping_through_matches_wraps_around() {
 /// view again closes the panel, another view replaces it.
 #[test]
 fn a_panel_button_toggles_only_its_own_view() {
-    assert_eq!(
-        next_tab(true, Tab::Settings, Tab::Settings),
-        (false, Tab::Settings)
-    );
-    assert_eq!(
-        next_tab(true, Tab::Ai, Tab::Settings),
-        (true, Tab::Settings)
-    );
+    assert_eq!(next_tab(true, Tab::Ai, Tab::Ai), (false, Tab::Ai));
+    assert_eq!(next_tab(true, Tab::Find, Tab::Ai), (true, Tab::Ai));
     assert_eq!(next_tab(false, Tab::Find, Tab::Find), (true, Tab::Find));
     // Asking for a view that is not open only ever opens it.
-    assert_eq!(
-        next_tab(false, Tab::Summary, Tab::Summary),
-        (true, Tab::Summary)
-    );
-}
-
-/// The lamp under the chapter title says exactly one thing per state, and
-/// green says nothing at all.
-#[test]
-fn the_chapter_lamp_speaks_three_states() {
-    assert_eq!(summary_lamp(false, false, false).1, "No summary");
-    assert_eq!(summary_lamp(false, true, false).1, "No summary");
-    assert_eq!(summary_lamp(true, true, false).1, "Outdated summary");
-    assert_eq!(summary_lamp(true, false, false).1, "");
-    // A partial summary is never sold as current.
-    assert_eq!(summary_lamp(true, false, true).1, "Partial summary");
-    assert_eq!(summary_lamp(true, true, true).1, "Partial summary");
+    assert_eq!(next_tab(false, Tab::Ai, Tab::Ai), (true, Tab::Ai));
 }
 
 /// A lore card has to accept a right-click, or its context menu (edit, pin,
@@ -627,7 +603,7 @@ fn a_lore_card_answers_a_right_click() {
         };
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                response = Some(lore_card(ui, &entry, None));
+                response = Some(lore_card(ui, &entry, None, false));
             });
         });
     };

@@ -28,22 +28,24 @@ pub fn local_summary(chapter: &Chapter) -> String {
     if sentences.is_empty() {
         return trim_chars(body, 360);
     }
+    // Pick sentences spread across the whole chapter: beginning, middle and
+    // end. Taking only the first few would make a long chapter look summarized
+    // up to the point where the writer stopped reading.
     let mut picked: Vec<String> = Vec::new();
-    if let Some(first) = sentences.first() {
-        picked.push(first.clone());
-    }
-    if sentences.len() > 2 {
-        picked.push(sentences[1].clone());
-    }
-    if sentences.len() > 2 {
-        if let Some(last) = sentences.last() {
-            if !picked.iter().any(|s| s == last) {
-                picked.push(last.clone());
-            }
+    let wanted = 6.min(sentences.len());
+    for step in 0..wanted {
+        let index = if wanted == 1 {
+            0
+        } else {
+            step * (sentences.len() - 1) / (wanted - 1)
+        };
+        let sentence = &sentences[index];
+        if !picked.iter().any(|old| old == sentence) {
+            picked.push(sentence.clone());
         }
     }
     let text = picked.join(" ");
-    trim_chars(&text, 640)
+    trim_chars(&text, 900)
 }
 
 pub fn demo_reply(

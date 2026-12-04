@@ -158,9 +158,27 @@ pub(crate) fn chat_body(
         "model": settings.model,
         "messages": messages,
         "temperature": settings.temperature,
+        "top_p": settings.top_p,
+        "frequency_penalty": settings.frequency_penalty,
+        "presence_penalty": settings.presence_penalty,
         "max_tokens": max_tokens,
         "stream": stream
     });
+    // The four below are common in local and OpenRouter-style servers but not
+    // part of the strict OpenAI schema. Only send them when the author moved
+    // them off neutral, so a cloud endpoint sees exactly the old request.
+    if settings.top_k > 0 {
+        body["top_k"] = json!(settings.top_k);
+    }
+    if settings.min_p > 0.0 {
+        body["min_p"] = json!(settings.min_p);
+    }
+    if settings.top_a > 0.0 {
+        body["top_a"] = json!(settings.top_a);
+    }
+    if (settings.repetition_penalty - 1.0).abs() > f32::EPSILON {
+        body["repetition_penalty"] = json!(settings.repetition_penalty);
+    }
     if crate::model::is_private_address(&settings.base_url) {
         body["chat_template_kwargs"] = json!({"enable_thinking": false});
     }

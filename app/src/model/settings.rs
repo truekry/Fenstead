@@ -18,6 +18,30 @@ pub struct AiSettings {
     pub model: String,
     #[serde(default = "default_temperature")]
     pub temperature: f32,
+    /// Nucleus sampling: keep the most likely tokens until their combined
+    /// chance reaches this. 1.0 keeps everything.
+    #[serde(default = "default_top_p")]
+    pub top_p: f32,
+    /// Keep only the K most likely tokens. 0 turns the limit off.
+    #[serde(default)]
+    pub top_k: u32,
+    /// Drop tokens whose chance is below this fraction of the best token.
+    /// 0 turns the rule off.
+    #[serde(default)]
+    pub min_p: f32,
+    /// Keep tokens at least this fraction as likely as the best one.
+    /// 0 turns the rule off.
+    #[serde(default)]
+    pub top_a: f32,
+    /// Penalise tokens that already appeared. 1.0 is neutral.
+    #[serde(default = "default_repetition_penalty")]
+    pub repetition_penalty: f32,
+    /// Penalise tokens by how often they already appeared. 0.0 is neutral.
+    #[serde(default)]
+    pub frequency_penalty: f32,
+    /// Penalise tokens that already appeared at all. 0.0 is neutral.
+    #[serde(default)]
+    pub presence_penalty: f32,
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
     #[serde(default = "default_summary_window")]
@@ -35,6 +59,22 @@ pub struct AiSettings {
     /// Older libraries have no such block and get the built-in prompts.
     #[serde(default)]
     pub prompts: PromptSettings,
+    /// Words and phrases the author never wants to read again. Only the ones
+    /// switched on travel in the prose prompts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub banned_phrases: Vec<BannedPhrase>,
+}
+
+/// One banned phrase. `on` switches it into the prompt without deleting it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct BannedPhrase {
+    pub text: String,
+    #[serde(default = "default_on")]
+    pub on: bool,
+}
+
+fn default_on() -> bool {
+    true
 }
 
 /// The instruction for one AI function, as the author left it. An empty text
@@ -67,11 +107,15 @@ pub struct PromptSettings {
     pub chat_disabled: Vec<String>,
     #[serde(default)]
     pub summary: PromptSetting,
-    /// The word target for the one text the block summaries are merged into.
-    /// Blocks use `summary.words`; a missing value means the built-in default,
-    /// zero means no target.
+    /// The merged chapter summary never falls below this many words, even for
+    /// a short chapter. Missing means the built-in minimum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge_words: Option<u32>,
+    pub summary_min_words: Option<u32>,
+    /// The merged chapter summary may grow to this share of the chapter's own
+    /// words, so a long chapter gets a longer memory. Missing means the
+    /// built-in percentage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_max_percent: Option<u32>,
     #[serde(default, rename = "continue")]
     pub continuing: PromptSetting,
     #[serde(default)]
@@ -83,15 +127,23 @@ pub struct PromptSettings {
 }
 
 pub(crate) fn default_base() -> String {
-    "https://api.openai.com/v1".to_string()
+    String::new()
 }
 
 pub(crate) fn default_model() -> String {
-    "gpt-4o-mini".to_string()
+    String::new()
 }
 
 pub(crate) fn default_temperature() -> f32 {
     0.8
+}
+
+pub(crate) fn default_top_p() -> f32 {
+    1.0
+}
+
+pub(crate) fn default_repetition_penalty() -> f32 {
+    1.0
 }
 
 pub(crate) fn default_max_tokens() -> u32 {
@@ -123,11 +175,19 @@ impl Default for AiSettings {
             api_key_sealed: String::new(),
             model: default_model(),
             temperature: default_temperature(),
+            top_p: default_top_p(),
+            top_k: 0,
+            min_p: 0.0,
+            top_a: 0.0,
+            repetition_penalty: default_repetition_penalty(),
+            frequency_penalty: 0.0,
+            presence_penalty: 0.0,
             max_tokens: default_max_tokens(),
             summary_window: default_summary_window(),
             summary_block_size: default_summary_block_size(),
             context_limit: 0,
             prompts: PromptSettings::default(),
+            banned_phrases: Vec::new(),
         }
     }
 }

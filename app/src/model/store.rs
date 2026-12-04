@@ -352,18 +352,49 @@ impl Default for Config {
 }
 
 pub fn data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("FOLIO_DATA_DIR") {
-        let dir = dir.trim();
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
+    if let Some(dir) = data_dir_override() {
+        return dir;
+    }
+    let dir = if let Ok(appdata) = std::env::var("APPDATA") {
+        PathBuf::from(appdata).join("Fenstead")
+    } else if let Ok(home) = std::env::var("HOME") {
+        PathBuf::from(home).join(".fenstead")
+    } else {
+        PathBuf::from("fenstead-data")
+    };
+    migrate_from_folio(&dir)
+}
+
+/// `FENSTEAD_DATA_DIR` wins; `FOLIO_DATA_DIR` keeps old scripts working.
+fn data_dir_override() -> Option<PathBuf> {
+    for name in ["FENSTEAD_DATA_DIR", "FOLIO_DATA_DIR"] {
+        if let Ok(dir) = std::env::var(name) {
+            let dir = dir.trim();
+            if !dir.is_empty() {
+                return Some(PathBuf::from(dir));
+            }
         }
     }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        PathBuf::from(appdata).join("Folio")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home).join(".folio")
-    } else {
-        PathBuf::from("folio-data")
+    None
+}
+
+/// The first start under the new name takes the old folder with it. If the
+/// rename fails (a file is open, another volume), the old folder stays in use
+/// and nothing is lost.
+pub(super) fn migrate_from_folio(dir: &Path) -> PathBuf {
+    if dir.exists() {
+        return dir.to_path_buf();
+    }
+    let Some(parent) = dir.parent() else {
+        return dir.to_path_buf();
+    };
+    let old = parent.join("Folio");
+    if !old.is_dir() {
+        return dir.to_path_buf();
+    }
+    match fs::rename(&old, dir) {
+        Ok(()) => dir.to_path_buf(),
+        Err(_) => old,
     }
 }
 
@@ -385,6 +416,16 @@ pub(crate) fn strip_bom(text: &str) -> &str {
 }
 
 fn normalize(library: &mut Library) {
+    // Older configs were seeded with OpenAI's address and model. New installs
+    // start empty; clear the old automatic pair unless the author added a key.
+    if library.settings.base_url.trim() == "https://api.openai.com/v1"
+        && library.settings.model.trim() == "gpt-4o-mini"
+        && library.settings.api_key.trim().is_empty()
+    {
+        library.settings.base_url.clear();
+        library.settings.model.clear();
+        library.settings.context_limit = 0;
+    }
     library.active_story = library
         .active_story
         .min(library.stories.len().saturating_sub(1));

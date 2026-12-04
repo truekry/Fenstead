@@ -106,6 +106,14 @@ impl FolioApp {
                         "Clear conversation",
                         false,
                     ),
+                    Confirm::Summarize { title, .. } => (
+                        "OVERWRITE SUMMARY",
+                        format!("Replace the summary of “{title}”?"),
+                        "Fenstead writes a new summary of this chapter and replaces the saved one.".to_string(),
+                        "Keep summary",
+                        "Overwrite summary",
+                        false,
+                    ),
                     Confirm::EmptyTrash { count } => (
                         "EMPTY BIN",
                         "Empty the bin?".to_string(),
@@ -174,7 +182,10 @@ impl FolioApp {
                     Confirm::Chat { .. } => {
                         "This cannot be undone. The chapter and its summary stay exactly as they are."
                     }
-                    _ if danger => "You can put it back from Deleted until you close Folio.",
+                    Confirm::Summarize { .. } => {
+                        "The chapter text and its title stay exactly as they are."
+                    }
+                    _ if danger => "You can put it back from Deleted until you close Fenstead.",
                     _ => {
                         "The notice right afterwards offers Undo, and every chapter summary asks for a refresh."
                     }
@@ -281,6 +292,11 @@ impl FolioApp {
                     chapter_id,
                     ..
                 } => self.clear_chat_now(story_id, chapter_id),
+                Confirm::Summarize {
+                    story_id,
+                    chapter_id,
+                    ..
+                } => self.summarize_chapter_by_id(&story_id, &chapter_id),
                 Confirm::Replace {
                     query,
                     replacement,
@@ -291,6 +307,9 @@ impl FolioApp {
                 } => self.replace_in_book(&query, &replacement, match_case, whole_word, chapter_id),
                 Confirm::EmptyTrash { .. } => self.empty_trash_now(),
             }
+            // A handler may need the confirmation to start its work; once it
+            // has run, the dialog must close even if the handler forgot.
+            self.confirm = None;
         } else if cancelled {
             self.confirm = None;
         }

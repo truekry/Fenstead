@@ -22,16 +22,14 @@ impl FolioApp {
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new(
-                                "Every story begins with a title, a premise and a first chapter.",
+                                "Every story begins with a title and a premise.",
                             )
                             .font(serif_id(14.0))
                             .color(C::muted()),
                         );
                         ui.add_space(14.0);
                         if primary(ui, "Start a story").clicked() {
-                            self.new_story_title.clear();
-                            self.new_story_premise.clear();
-                            self.new_story_open = true;
+                            self.open_new_story();
                         }
                     });
                     return;
@@ -45,21 +43,34 @@ impl FolioApp {
                     ui.add_space(90.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("The first page is missing.")
+                            RichText::new("A blank book.")
                                 .font(serif_id(32.0))
                                 .color(C::ink()),
                         );
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("This story has no chapters yet.")
-                                .font(serif_id(14.0))
-                                .color(C::muted()),
+                            RichText::new(
+                                "Start the first chapter yourself, or let the AI plan and write it.",
+                            )
+                            .font(serif_id(14.0))
+                            .color(C::muted()),
                         );
                         ui.add_space(14.0);
-                        if primary(ui, "Add a chapter").clicked() {
-                            self.new_chapter_title = format!("Chapter {count}");
-                            self.new_chapter_open = true;
-                        }
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(280.0, 32.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                if primary(ui, "Add a chapter").clicked() {
+                                    self.new_chapter_title = format!("Chapter {count}");
+                                    self.new_chapter_open = true;
+                                }
+                                if ghost(ui, "Generate chapter").clicked() {
+                                    self.generate_title.clear();
+                                    self.generate_steering.clear();
+                                    self.generate_open = true;
+                                }
+                            },
+                        );
                     });
                     return;
                 }
@@ -70,6 +81,10 @@ impl FolioApp {
                 let story_title = story.title.clone();
                 let story_id = story.key.clone();
                 let chapter_id = chapter.key.clone();
+                // The editor closure updates the body while it runs, so the
+                // lorebook terms are read from a clone that outlives the borrow
+                // of `self.library`.
+                let story_lore = story.lore.clone();
                 let mut title = chapter.title.clone();
                 let mut body = chapter.body.clone();
                 let mut steering = chapter.steering.clone();
@@ -128,6 +143,7 @@ impl FolioApp {
                 let reveal = self.draft_reveal;
                 let mut draft_action = DraftAction::None;
                 let mut menu_action: Option<SelectionAction> = None;
+                let mut open_lore: Option<LoreHit> = None;
                 let mut start_action: Option<Action> = None;
 
                 // Type bar: the installed face the story is set in, and the
@@ -163,9 +179,9 @@ impl FolioApp {
                     };
                     // The writing face is independent of the look: the chapter
                     // text and draft always use it.
-                    egui::ComboBox::from_id_salt("writing-font")
+                    let font_pick = egui::ComboBox::from_id_salt("writing-font")
                         .selected_text(RichText::new(selected).size(11.0))
-                        .width(210.0)
+                        .width(170.0)
                         .show_ui(ui, |ui| {
                             ScrollArea::vertical()
                                 .id_salt("writing-fonts")
@@ -194,27 +210,34 @@ impl FolioApp {
                                     }
                                 });
                         });
+                    font_pick
+                        .response
+                        .on_hover_text("Choose the writing font");
                     let size = ui.add(
                         egui::DragValue::new(&mut font_size)
                             .range(10.0..=40.0)
                             .speed(0.5)
                             .max_decimals(1)
                             .suffix(" px"),
-                    );
+                    )
+                    .on_hover_text("Writing size in pixels");
                     if size.changed() {
                         font_changed = true;
                     }
                     if size.lost_focus() {
                         restore_selection = true;
                     }
-                    if ghost(ui, "Reset").clicked() {
+                    if ghost(ui, "Reset")
+                        .on_hover_text("Reset the writing font and size")
+                        .clicked()
+                    {
                         font_path.clear();
                         font_size = crate::model::DEFAULT_WRITING_SIZE;
                         font_changed = true;
                         restore_selection = true;
                     }
                     let check = Button::new(
-                        RichText::new("Check spelling")
+                        RichText::new("Spellcheck")
                             .size(10.5)
                             .color(C::ink_soft()),
                     )
@@ -230,6 +253,33 @@ impl FolioApp {
                         .clicked()
                     {
                         want_proofread = true;
+                        restore_selection = true;
+                    }
+                    let lore_active = self.show_lore_triggers;
+                    let lore = Button::new(
+                        RichText::new("Lore")
+                            .size(10.5)
+                            .color(if lore_active { C::green() } else { C::ink_soft() }),
+                    )
+                    .fill(if lore_active {
+                        C::green_soft()
+                    } else {
+                        C::soft()
+                    })
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if lore_active { C::green() } else { C::line() },
+                    ))
+                    .corner_radius(theme::radius(8))
+                    .min_size(Vec2::new(0.0, 24.0));
+                    if ui
+                        .add(lore)
+                        .on_hover_text(
+                            "Underline lorebook names, aliases and trigger words in this chapter",
+                        )
+                        .clicked()
+                    {
+                        self.show_lore_triggers = !self.show_lore_triggers;
                         restore_selection = true;
                     }
                     // Formatting toggles: a selection is formatted directly; a
@@ -251,7 +301,11 @@ impl FolioApp {
                             .stroke(Stroke::new(1.0_f32, C::line()))
                             .corner_radius(theme::radius(8))
                             .min_size(Vec2::new(0.0, 24.0));
-                        if ui.add_enabled(format_enabled, b).clicked() {
+                        if ui
+                            .add_enabled(format_enabled, b)
+                            .on_hover_text("Bold")
+                            .clicked()
+                        {
                             pending_set_this_frame |= apply_format_click(
                                 &sel,
                                 &mut formats,
@@ -278,7 +332,11 @@ impl FolioApp {
                             .stroke(Stroke::new(1.0_f32, C::line()))
                             .corner_radius(theme::radius(8))
                             .min_size(Vec2::new(0.0, 24.0));
-                        if ui.add_enabled(format_enabled, b).clicked() {
+                        if ui
+                            .add_enabled(format_enabled, b)
+                            .on_hover_text("Italic")
+                            .clicked()
+                        {
                             pending_set_this_frame |= apply_format_click(
                                 &sel,
                                 &mut formats,
@@ -305,7 +363,11 @@ impl FolioApp {
                             .stroke(Stroke::new(1.0_f32, C::line()))
                             .corner_radius(theme::radius(8))
                             .min_size(Vec2::new(0.0, 24.0));
-                        if ui.add_enabled(format_enabled, b).clicked() {
+                        if ui
+                            .add_enabled(format_enabled, b)
+                            .on_hover_text("Underline")
+                            .clicked()
+                        {
                             pending_set_this_frame |= apply_format_click(
                                 &sel,
                                 &mut formats,
@@ -326,7 +388,11 @@ impl FolioApp {
                             .stroke(Stroke::new(1.0_f32, C::line()))
                             .corner_radius(theme::radius(8))
                             .min_size(Vec2::new(0.0, 24.0));
-                        if ui.add_enabled(list_enabled, b).clicked() {
+                        if ui
+                            .add_enabled(list_enabled, b)
+                            .on_hover_text("Bulleted list")
+                            .clicked()
+                        {
                             let sel_range = self.editor_selection.clone().unwrap_or(0..0);
                             self.editor_pending_format = None;
                             list_action = Some((false, sel_range));
@@ -340,7 +406,11 @@ impl FolioApp {
                             .stroke(Stroke::new(1.0_f32, C::line()))
                             .corner_radius(theme::radius(8))
                             .min_size(Vec2::new(0.0, 24.0));
-                        if ui.add_enabled(list_enabled, b).clicked() {
+                        if ui
+                            .add_enabled(list_enabled, b)
+                            .on_hover_text("Numbered list")
+                            .clicked()
+                        {
                             let sel_range = self.editor_selection.clone().unwrap_or(0..0);
                             self.editor_pending_format = None;
                             list_action = Some((true, sel_range));
@@ -401,24 +471,15 @@ impl FolioApp {
                         .desired_width(f32::INFINITY)
                 );
                 let _ = title_response;
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let summarized = chapter.is_summarized();
-                    let stale = chapter.summary_is_stale();
-                    let partial = chapter.is_partial_summary();
-                    let (dot, label) = summary_lamp(summarized, stale, partial);
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 2.6, dot);
-                    if !label.is_empty() {
-                        ui.label(RichText::new(label).size(10.0).color(C::muted()));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.job.is_some() {
-                            ui.spinner();
-                        }
+                if self.job.is_some() {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
                     });
-                });
-                ui.add_space(6.0);
+                    ui.add_space(6.0);
+                } else {
+                    ui.add_space(4.0);
+                }
 
                 // The note lives below the scrolling page, so it stays in sight
                 // while the chapter scrolls and while a draft grows.
@@ -597,6 +658,14 @@ impl FolioApp {
                             };
                             edit.layouter(&mut layouter).show(ui)
                         };
+                        let lore_matches = crate::app::lore_hits(&body, &story_lore);
+                        if self.show_lore_triggers && !lore_matches.is_empty() {
+                            paint_lore_underlines(ui, &output, &lore_matches);
+                        }
+                        if output.response.secondary_clicked() {
+                            self.lore_menu_hit = lore_hit_at(ui, &output, &lore_matches);
+                        }
+                        let menu_lore = self.lore_menu_hit.clone();
                         let secondary_active = keep_selection_on_secondary(
                             ui,
                             editor_id,
@@ -633,7 +702,7 @@ impl FolioApp {
                         let mut find_requested = false;
                         let mut replace_requested = false;
                         output.response.context_menu(|ui| {
-                            ui.set_min_width(204.0);
+                            ui.set_width(220.0);
                             // Copy stays visible even without a selection, but
                             // greyed out; egui has no clipboard read, so Paste
                             // is keyboard-only.
@@ -671,6 +740,13 @@ impl FolioApp {
                             if menu_item(ui, "Replace…", false).clicked() {
                                 replace_requested = true;
                                 ui.close();
+                            }
+                            if let Some(hit) = &menu_lore {
+                                ui.separator();
+                                if menu_item(ui, "Lorebook", false).clicked() {
+                                    open_lore = Some(hit.clone());
+                                    ui.close();
+                                }
                             }
                             if has_selection {
                                 ui.separator();
@@ -850,6 +926,24 @@ impl FolioApp {
                 if let Some(action) = start_action {
                     self.run_action(action, String::new());
                 }
+                if let Some(hit) = open_lore {
+                    let entry_id = self
+                        .library
+                        .stories
+                        .get(self.active_story)
+                        .and_then(|story| {
+                            story
+                                .lore
+                                .iter()
+                                .find(|entry| entry.key == hit.key || entry.name == hit.name)
+                                .map(|entry| entry.key.clone())
+                        });
+                    self.open_page(Page::Lorebook);
+                    self.lore_search.clear();
+                    self.lore_filter = "All".to_string();
+                    self.lore_focus = entry_id;
+                    self.lore_scroll = self.lore_focus.is_some();
+                }
                 match menu_action {
                     Some(SelectionAction::Rewrite) => {
                         self.run_action(Action::Rewrite, String::new());
@@ -869,6 +963,72 @@ impl FolioApp {
                 }
             });
     }
+}
+
+fn paint_lore_underlines(
+    ui: &Ui,
+    output: &egui::text_edit::TextEditOutput,
+    hits: &[crate::app::LoreHit],
+) {
+    let painter = ui.painter().with_clip_rect(output.text_clip_rect);
+    let mut row_start = 0usize;
+    for placed in &output.galley.rows {
+        let row_len = placed.char_count_including_newline();
+        let row_end = row_start + placed.char_count_excluding_newline();
+        let y = output.galley_pos.y + placed.rect().bottom() - 1.5;
+        for hit in hits {
+            let start = hit.range.start.max(row_start);
+            let end = hit.range.end.min(row_end);
+            if start >= end {
+                continue;
+            }
+            let x0 = output.galley_pos.x + placed.pos.x + placed.x_offset(start - row_start);
+            let x1 = output.galley_pos.x + placed.pos.x + placed.x_offset(end - row_start);
+            if x1 > x0 + 0.5 {
+                painter.extend(egui::Shape::dotted_line(
+                    &[egui::pos2(x0, y), egui::pos2(x1, y)],
+                    C::green(),
+                    3.0,
+                    0.9,
+                ));
+            }
+        }
+        row_start += row_len;
+    }
+}
+
+/// The lore hit under the pointer when the context menu opens, if any.
+fn lore_hit_at(
+    ui: &Ui,
+    output: &egui::text_edit::TextEditOutput,
+    hits: &[crate::app::LoreHit],
+) -> Option<crate::app::LoreHit> {
+    if hits.is_empty() {
+        return None;
+    }
+    let pos = ui.ctx().input(|input| input.pointer.interact_pos())?;
+    if !output.text_clip_rect.contains(pos) {
+        return None;
+    }
+    let local = pos - output.galley_pos;
+    let inside_row = output.galley.rows.iter().any(|row| {
+        let rect = row.rect();
+        local.y >= rect.top()
+            && local.y <= rect.bottom()
+            && local.x >= rect.left()
+            && local.x <= rect.right()
+    });
+    if !inside_row {
+        return None;
+    }
+    let cursor = output.galley.cursor_from_pos(local);
+    let index = cursor.index;
+    let probe = if hits.iter().any(|hit| hit.range.contains(&index)) {
+        index
+    } else {
+        index.saturating_sub(1)
+    };
+    hits.iter().find(|hit| hit.range.contains(&probe)).cloned()
 }
 
 fn format_active(

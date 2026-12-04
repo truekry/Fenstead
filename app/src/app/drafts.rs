@@ -263,7 +263,7 @@ impl FolioApp {
         // Only Continue and Rewrite carry a word target. A brainstorm answer
         // ends when the question has been answered.
         let words = action.kind().words(&settings.prompts);
-        let (rx, cancel) = start_stream(settings, prompt, history, memory, words, true);
+        let (rx, cancel) = start_stream(settings, prompt, history, memory, None, words, true);
         self.job = Some(Job {
             kind: JobKind::Action(action),
             story_id,
@@ -319,9 +319,6 @@ impl FolioApp {
                     self.notify("That chapter is no longer here.", true);
                     return;
                 };
-                if story_index == self.active_story && chapter_index == self.active_chapter {
-                    self.open_tab(Tab::Summary);
-                }
                 self.summarize_chapter(story_index, chapter_index);
             }
             ai::AssistantAction::Lore(suggestion) => {
@@ -417,7 +414,15 @@ impl FolioApp {
         let mut settings = self.library.settings.clone();
         // Facts, not atmosphere: the lorebook pass reads the page like a record.
         settings.temperature = settings.temperature.min(0.3);
-        let (rx, cancel) = start_stream(settings, prompt, Vec::new(), String::new(), 320, false);
+        let (rx, cancel) = start_stream(
+            settings,
+            prompt,
+            Vec::new(),
+            String::new(),
+            None,
+            320,
+            false,
+        );
         self.job = Some(Job {
             kind: JobKind::Lore,
             story_id,

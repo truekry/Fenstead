@@ -48,6 +48,8 @@ pub(crate) fn sample_lantern_coast() -> Story {
         next_lore: 1,
         title: "The Lantern Coast".to_string(),
         premise: "A cartographer returns to the drowned harbour of her childhood and finds her mother's last map pointing to an island that appears on no tide.".to_string(),
+        setup: StorySetup::default(),
+        cover: String::new(),
         chapters: vec![
             chapter(
                 11,
@@ -156,6 +158,8 @@ pub(crate) fn sample_orchard() -> Story {
         next_lore: 1,
         title: "The Orchard at Night".to_string(),
         premise: "A night gardener tends trees that grow memories instead of fruit — until one tree begins to grow her own.".to_string(),
+        setup: StorySetup::default(),
+        cover: String::new(),
         chapters: vec![chapter(
             31,
             "First Frost",

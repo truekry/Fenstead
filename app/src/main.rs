@@ -15,23 +15,26 @@ use std::path::PathBuf;
 fn main() -> eframe::Result<()> {
     let args = parse_args();
     if args.help {
-        println!("Folio — a story studio with an AI writing partner");
+        println!("Fenstead — a story studio with an AI writing partner");
         println!();
-        println!("Usage: folio [--screenshot <file.png>] [--shots <folder>]");
+        println!("Usage: fenstead [--screenshot <file.png>] [--shots <folder>]");
         println!("  --screenshot  draw the window for a moment, save a PNG, then exit");
-        println!("  --shots       run FOLIO_STEPS one by one and save each into <folder>");
+        println!("  --shots       run FENSTEAD_STEPS one by one and save each into <folder>");
         println!();
         println!("Look: White, Paper or Corpo, chosen in Settings.");
         println!("For screenshots one can be forced:");
-        println!("  FOLIO_THEME=white   FOLIO_THEME=paper   FOLIO_THEME=corpo");
-        println!("  FOLIO_VIEW=trash    one debug view (debug builds only)");
-        println!("  FOLIO_STORY=2       select a story (1-based)");
-        println!("  FOLIO_CHAPTER=3     select a chapter (1-based)");
-        println!("  FOLIO_WINDOW=1040x680  the window size of a single screenshot");
+        println!("  FENSTEAD_THEME=white   FENSTEAD_THEME=paper   FENSTEAD_THEME=corpo");
+        println!("  FENSTEAD_VIEW=trash    one debug view (debug builds only):");
+        println!("    title, write, lorebook (alias lore), export, trash, settings,");
+        println!("    settings-connection, settings-model, settings-prompts, settings-data");
+        println!("  FENSTEAD_STORY=2       select a story (1-based)");
+        println!("  FENSTEAD_CHAPTER=3     select a chapter (1-based)");
+        println!("  FENSTEAD_WINDOW=1040x680  the window size of a single screenshot");
+        println!("The old FOLIO_* names (FOLIO_VIEW, FOLIO_STEPS, ...) still work as aliases.");
         println!();
-        println!("A batch walks the views and sizes of FOLIO_STEPS, for example:");
-        println!("  FOLIO_STEPS=\"main@1040x680,main@1440x900,export-epub@1040x680\" \\");
-        println!("    folio --shots shots");
+        println!("A batch walks the views and sizes of FENSTEAD_STEPS, for example:");
+        println!("  FENSTEAD_STEPS=\"title@1040x680,write@1040x680,export-epub@1440x900\" \\");
+        println!("    fenstead --shots shots");
         return Ok(());
     }
 
@@ -45,14 +48,14 @@ fn main() -> eframe::Result<()> {
     }
     let screenshot = args.screenshot;
 
-    // One Folio per data folder. A second start asks the running window to
+    // One Fenstead per data folder. A second start asks the running window to
     // come forward and exits before any window of its own exists.
     let _instance = match screenshot {
         None => match model::start(&model::data_dir()) {
             model::Start::First(guard) => Some(guard),
             model::Start::Running => return Ok(()),
             model::Start::Unguarded(error) => {
-                eprintln!("Folio could not lock its data folder: {error}");
+                eprintln!("Fenstead could not lock its data folder: {error}");
                 None
             }
         },
@@ -62,7 +65,7 @@ fn main() -> eframe::Result<()> {
     };
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Folio — Story Studio")
+        .with_title("Fenstead — Story Studio")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1040.0, 680.0]);
     if let Some(icon) = app_icon() {
@@ -96,7 +99,7 @@ fn main() -> eframe::Result<()> {
 
     let shot = screenshot.clone();
     eframe::run_native(
-        "Folio",
+        "Fenstead",
         options,
         Box::new(move |cc| Ok(Box::new(app::FolioApp::new(cc, shot.clone())))),
     )
@@ -116,10 +119,17 @@ fn app_icon() -> Option<egui::IconData> {
     })
 }
 
-/// A size for screenshot checks: `FOLIO_WINDOW=1040x680`. Only read in
+/// New screenshot variables win; the old `FOLIO_*` names keep working.
+fn env_alias(name: &str) -> Option<String> {
+    std::env::var(format!("FENSTEAD_{name}"))
+        .ok()
+        .or_else(|| std::env::var(format!("FOLIO_{name}")).ok())
+}
+
+/// A size for screenshot checks: `FENSTEAD_WINDOW=1040x680`. Only read in
 /// screenshot mode, so a normal run keeps the size the user chose.
 fn debug_window_size() -> Option<[f32; 2]> {
-    parse_window_size(&std::env::var("FOLIO_WINDOW").ok()?)
+    parse_window_size(&env_alias("WINDOW")?)
 }
 
 fn parse_window_size(value: &str) -> Option<[f32; 2]> {
@@ -185,11 +195,11 @@ fn shot_file_name(index: usize, step: &ShotStep) -> String {
 /// Runs this executable once per step. Each run gets its own window and its
 /// own state, so the views cannot leak into each other.
 fn run_shots(dir: &std::path::Path) -> bool {
-    let steps = std::env::var("FOLIO_STEPS")
+    let steps = env_alias("STEPS")
         .map(|text| parse_shot_steps(&text))
         .unwrap_or_default();
     if steps.is_empty() {
-        eprintln!("set FOLIO_STEPS, for example: main@1040x680,export-epub@1440x900");
+        eprintln!("set FENSTEAD_STEPS, for example: main@1040x680,export-epub@1440x900");
         return false;
     }
     if let Err(error) = std::fs::create_dir_all(dir) {
@@ -205,20 +215,23 @@ fn run_shots(dir: &std::path::Path) -> bool {
         let path = dir.join(shot_file_name(index, step));
         let mut command = std::process::Command::new(&exe);
         command.arg("--screenshot").arg(&path);
+        command.env_remove("FENSTEAD_STEPS");
         command.env_remove("FOLIO_STEPS");
         if step.view.is_empty() {
+            command.env_remove("FENSTEAD_VIEW");
             command.env_remove("FOLIO_VIEW");
         } else {
+            command.env("FENSTEAD_VIEW", &step.view);
             command.env("FOLIO_VIEW", &step.view);
         }
         match step.size {
             Some([width, height]) => {
-                command.env(
-                    "FOLIO_WINDOW",
-                    format!("{}x{}", width as i32, height as i32),
-                );
+                let size = format!("{}x{}", width as i32, height as i32);
+                command.env("FENSTEAD_WINDOW", &size);
+                command.env("FOLIO_WINDOW", size);
             }
             None => {
+                command.env_remove("FENSTEAD_WINDOW");
                 command.env_remove("FOLIO_WINDOW");
             }
         }

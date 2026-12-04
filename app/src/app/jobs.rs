@@ -494,6 +494,7 @@ pub(crate) fn start_stream(
     prompt: String,
     history: Vec<ChatMessage>,
     memory: String,
+    system: Option<String>,
     words: u32,
     allow_continuation: bool,
 ) -> (Receiver<StreamEvent>, Arc<AtomicBool>) {
@@ -510,7 +511,7 @@ pub(crate) fn start_stream(
                 &prompt,
                 &history,
                 &memory,
-                None,
+                system.as_deref(),
                 words,
                 allow_continuation,
                 &worker_cancel,

@@ -10,7 +10,8 @@ impl FolioApp {
         self.story_editor_story_id = Some(story_id);
         self.story_title_draft = story.title.clone();
         self.story_premise_draft = story.premise.clone();
-        self.story_editor_open = true;
+        self.story_setup_draft = story.setup.clone();
+        self.open_page(Page::StoryDetails);
     }
 
     pub(crate) fn ask_delete_story(&mut self, story_id: String) {
@@ -23,7 +24,7 @@ impl FolioApp {
             chapters: story.chapters.len(),
             lore: story.lore.len(),
         });
-        self.story_editor_open = false;
+        self.story_editor_story_id = None;
     }
 
     pub(crate) fn edit_chapter(&mut self, story_id: String, chapter_id: String) {
@@ -151,7 +152,6 @@ impl FolioApp {
             .map(|s| s.open_chapter.min(s.chapters.len().saturating_sub(1)))
             .unwrap_or(0);
         self.library.active_story = self.active_story;
-        self.close_tab(Tab::Summary);
         self.editor_selection = None;
         self.confirm = None;
         self.mark_dirty();
@@ -228,7 +228,6 @@ impl FolioApp {
         if self.story_id() == story_id {
             self.active_chapter = open_chapter;
         }
-        self.close_tab(Tab::Summary);
         self.editor_selection = None;
         self.confirm = None;
         self.mark_dirty();
@@ -341,7 +340,6 @@ impl FolioApp {
                     .len()
                     .saturating_sub(1)
                     .min(open_chapter);
-                self.close_tab(Tab::Summary);
                 self.editor_selection = None;
                 self.mark_dirty();
                 self.notify(format!("Story “{title}” put back."), false);
@@ -359,7 +357,6 @@ impl FolioApp {
                     if self.story_id() == story_id {
                         self.active_chapter = at;
                     }
-                    self.close_tab(Tab::Summary);
                     self.editor_selection = None;
                     self.mark_dirty();
                     self.notify(format!("Chapter “{title}” put back."), false);
@@ -384,7 +381,23 @@ impl FolioApp {
     /// Remove everything in the bin for good. There is no Undo afterwards.
     pub(crate) fn empty_trash_now(&mut self) {
         let count = self.trash.len();
+        let covers: Vec<String> = self
+            .trash
+            .iter()
+            .filter_map(|item| match item {
+                TrashItem::Story { story, .. } if !story.cover.is_empty() => {
+                    Some(story.cover.clone())
+                }
+                _ => None,
+            })
+            .collect();
         self.trash.clear();
+        if let Some(dir) = self.cover_dir.clone() {
+            for file in covers {
+                let _ = crate::model::remove_cover(&dir, &file);
+                self.cover_textures.remove(&file);
+            }
+        }
         self.confirm = None;
         // A delete notice that is still up would offer an Undo for an item that
         // no longer exists.
@@ -434,28 +447,19 @@ impl FolioApp {
             .filter(|key| !key.is_empty())
             .collect();
         let story_key = crate::model::unique_story_key(&title, created_at, &used);
-        let first_chapter_key = crate::model::chapter_key(&story_key, 1);
         let story = Story {
             key: story_key,
             created_at,
-            next_chapter: 2,
+            next_chapter: 1,
             next_lore: 1,
             title,
             premise: self.new_story_premise.trim().to_string(),
-            chapters: vec![Chapter {
-                key: first_chapter_key,
-                title: "Chapter One".to_string(),
-                body: String::new(),
-                summary: String::new(),
-                summary_source: String::new(),
-                summary_body_len: 0,
-                summary_body_hash: 0,
-                chat: Vec::new(),
-                chat_summary: String::new(),
-                steering: String::new(),
-                draft: None,
-                formats: Vec::new(),
-            }],
+            setup: StorySetup {
+                house_rules: self.new_story_setup.house_rules.trim().to_string(),
+                ..self.new_story_setup.clone()
+            },
+            cover: String::new(),
+            chapters: Vec::new(),
             lore: Vec::new(),
             chat: Vec::new(),
             open_chapter: 0,
@@ -464,12 +468,15 @@ impl FolioApp {
         self.active_story = self.library.stories.len() - 1;
         self.active_chapter = 0;
         self.library.active_story = self.active_story;
-        self.new_story_open = false;
         self.new_story_title.clear();
         self.new_story_premise.clear();
-        self.close_tab(Tab::Summary);
+        self.new_story_setup = StorySetup::default();
+        self.open_page(Page::Write);
         self.mark_dirty();
-        self.notify("New story created. The first chapter is waiting.", false);
+        self.notify(
+            "New story created. Add the first chapter or let the AI generate it.",
+            false,
+        );
     }
 
     pub(crate) fn create_chapter(&mut self) {
@@ -508,7 +515,6 @@ impl FolioApp {
         }
         self.new_chapter_open = false;
         self.new_chapter_title.clear();
-        self.close_tab(Tab::Summary);
         self.mark_dirty();
     }
 }

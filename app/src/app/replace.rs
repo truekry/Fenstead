@@ -11,6 +11,7 @@ impl FolioApp {
             );
             return;
         }
+        self.page = Page::Write;
         self.open_tab(Tab::Find);
         self.find_focus = true;
         self.find_replace = false;

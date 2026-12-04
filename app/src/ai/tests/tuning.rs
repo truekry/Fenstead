@@ -64,7 +64,16 @@ fn print_the_assistant_prompt_for_tuning() {
                 .to_string();
             (
                 SYSTEM_PROMPT,
-                summary_block_prompt(&story, &chapter, &passage, 0, blocks.len(), &settings),
+                summary_block_prompt(
+                    &story,
+                    &chapter,
+                    &passage,
+                    0,
+                    blocks.len(),
+                    &settings,
+                    None,
+                    &[],
+                ),
                 0.3,
                 500,
             )
@@ -73,7 +82,12 @@ fn print_the_assistant_prompt_for_tuning() {
             let combined = "Mira returns to the house and meets Wren.\n\n\
                             Wren gives her a key that is too large for the doors.\n\n\
                             A map of an impossible island appears in her mother's room.";
-            (SYSTEM_PROMPT, summary_merge_prompt(combined, 150), 0.2, 500)
+            (
+                SYSTEM_PROMPT,
+                summary_merge_prompt(combined, 150, 300),
+                0.2,
+                500,
+            )
         }
         "continue" => (
             SYSTEM_PROMPT,

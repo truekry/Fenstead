@@ -376,3 +376,36 @@ fn a_local_endpoint_is_asked_not_to_think() {
     let body = chat_body(&cloud, &[], 128, true);
     assert!(body.get("chat_template_kwargs").is_none());
 }
+
+#[test]
+fn sampling_settings_reach_the_body_only_when_moved_off_neutral() {
+    let plain = AiSettings::default();
+    let body = chat_body(&plain, &[], 128, true);
+    assert!((body["temperature"].as_f64().unwrap() - 0.8).abs() < 1e-6);
+    assert_eq!(body["top_p"].as_f64(), Some(1.0));
+    assert_eq!(body["frequency_penalty"].as_f64(), Some(0.0));
+    assert_eq!(body["presence_penalty"].as_f64(), Some(0.0));
+    assert!(body.get("top_k").is_none());
+    assert!(body.get("min_p").is_none());
+    assert!(body.get("top_a").is_none());
+    assert!(body.get("repetition_penalty").is_none());
+
+    let tuned = AiSettings {
+        top_p: 0.9,
+        top_k: 40,
+        min_p: 0.05,
+        top_a: 0.2,
+        repetition_penalty: 1.1,
+        frequency_penalty: 0.1,
+        presence_penalty: 0.2,
+        ..Default::default()
+    };
+    let body = chat_body(&tuned, &[], 128, true);
+    assert!((body["top_p"].as_f64().unwrap() - 0.9).abs() < 1e-6);
+    assert_eq!(body["top_k"].as_u64(), Some(40));
+    assert!((body["min_p"].as_f64().unwrap() - 0.05).abs() < 1e-6);
+    assert!((body["top_a"].as_f64().unwrap() - 0.2).abs() < 1e-6);
+    assert!((body["repetition_penalty"].as_f64().unwrap() - 1.1).abs() < 1e-6);
+    assert!((body["frequency_penalty"].as_f64().unwrap() - 0.1).abs() < 1e-6);
+    assert!((body["presence_penalty"].as_f64().unwrap() - 0.2).abs() < 1e-6);
+}

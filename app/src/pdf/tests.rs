@@ -290,3 +290,26 @@ fn an_underlined_word_renders_an_underline_line() {
     assert!(bytes.starts_with(b"%PDF-1.4\n"));
     assert!(text.ends_with("%%EOF\n"));
 }
+
+#[test]
+fn a_cover_becomes_the_first_page_and_an_image_object() {
+    let story = sample();
+    let without = page_count(&story_pdf(&story));
+    let mut jpeg = Vec::new();
+    let cover = image::RgbImage::new(123, 187);
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode_image(&cover)
+        .expect("cover jpeg");
+    let bytes = story_pdf_with_cover(&story, Some(&jpeg));
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+
+    assert_eq!(page_count(&bytes), without + 1);
+    assert!(text.contains("/Subtype /Image"));
+    assert!(text.contains("/Filter /DCTDecode"));
+    assert!(text.contains("/Width 123"));
+    assert!(text.contains("/Height 187"));
+    assert!(text.contains("/XObject << /CoverImage"));
+    // Page 0 (object 8) uses stream object 9, and that stream draws the cover.
+    assert!(object_stream(&text, 9).contains("/CoverImage Do"));
+    assert!(bytes.windows(jpeg.len()).any(|window| window == jpeg));
+}

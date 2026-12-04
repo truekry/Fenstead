@@ -24,7 +24,7 @@ impl FolioApp {
             .show(ctx, |ui| {
                 ui.label(
                     RichText::new(
-                        "One chapter from the story bible, the recent summaries and the lorebook. The AI plans it, then writes it block by block.",
+                        "One chapter from the premise, the recent summaries and the lorebook. The AI plans it, then writes it block by block.",
                     )
                     .size(10.5)
                     .color(C::muted()),
@@ -50,7 +50,7 @@ impl FolioApp {
                 ui.add(
                     TextEdit::multiline(&mut self.generate_steering)
                         .font(serif_id(13.5))
-                        .hint_text("Leave empty and Folio decides.")
+                        .hint_text("Leave empty and Fenstead decides.")
                         .desired_width(f32::INFINITY)
                         .desired_rows(4),
                 );

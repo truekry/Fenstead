@@ -65,7 +65,7 @@ fn core_xml(story: &Story) -> String {
     format!(
         "{}\n<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n\
          <dc:title>{}</dc:title>\n\
-         <dc:creator>Folio</dc:creator>\n\
+         <dc:creator>Fenstead</dc:creator>\n\
          </cp:coreProperties>",
         xml_decl(),
         esc(&story.title)
@@ -75,7 +75,7 @@ fn core_xml(story: &Story) -> String {
 fn app_xml() -> String {
     format!(
         "{}\n<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\n\
-         <Application>Folio</Application>\n\
+         <Application>Fenstead</Application>\n\
          </Properties>",
         xml_decl()
     )

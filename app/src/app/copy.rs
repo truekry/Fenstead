@@ -38,37 +38,28 @@ pub(crate) fn conversation_line(used: usize, limit: usize) -> String {
     )
 }
 
-/// Says, in one line, why Folio is or is not using the demo writer. The old rule
-/// quietly treated every address but localhost as a cloud service, which left
-/// servers on the home network stranded.
+/// One short note under the endpoint field, or an empty string when the
+/// connection speaks for itself. The old "home network needs no key" wording is
+/// gone: the model list and the test say what works.
 pub(crate) fn endpoint_note(settings: &AiSettings) -> String {
     let base = settings.base_url.trim();
     if base.is_empty() {
-        return "No address yet - the demo writer answers until you add one. Without a scheme, http:// is used for a server on your network and https:// for the internet."
-            .to_string();
+        return String::new();
     }
     if settings.is_demo() {
-        return "Looks like a cloud service, so it needs a key. A server on your own network works without one."
-            .to_string();
+        return "This endpoint needs an API key.".to_string();
     }
-    if crate::model::is_private_address(base) {
-        if base.starts_with("https://") {
-            return "A server on your own network — plain HTTP is used, no key needed.".to_string();
-        }
-        "A server on your own network — no key needed.".to_string()
-    } else {
-        "This address is used with the key above.".to_string()
+    if crate::model::is_private_address(base) && base.starts_with("https://") {
+        return "Plain HTTP will be used.".to_string();
     }
+    String::new()
 }
 
-/// What the endpoint said about its context window, or an honest "it did not
-/// say". The number decides how much of a chapter travels at most.
+/// What the endpoint said about its context window, or a short "not reported".
 pub(crate) fn context_line(limit: usize) -> String {
     if limit == 0 {
-        return "Context window: not reported by the endpoint — long chapters are cut by character count."
-            .to_string();
+        "Context window not reported.".to_string()
+    } else {
+        format!("Context window: {limit} tokens.")
     }
-    format!(
-        "Context window: {limit} tokens, reported by the endpoint — the reply is trimmed so prompt and answer fit."
-    )
 }

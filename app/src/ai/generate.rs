@@ -192,6 +192,9 @@ pub fn block_prompt(
         count,
         block_target(settings, words, written)
     ));
+    if let Some(banned) = banned_phrases_block(settings) {
+        rest.push_str(&banned);
+    }
     if !steering.trim().is_empty() {
         rest.push_str(&format!("\nSTEERING: {}\n", steering.trim()));
     }

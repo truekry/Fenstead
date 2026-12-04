@@ -5,5 +5,7 @@ use super::*;
 mod desk;
 mod editor;
 mod library;
+mod pages;
+mod tabs;
 mod top;
 mod windows;

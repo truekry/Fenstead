@@ -1,9 +1,10 @@
 //! What the partner is told, and what it writes offline.
 
 use super::*;
+use crate::model::{BannedPhrase, ContentRating, PointOfView, ProseStyle, StorySetup, Tense};
 
 fn single_summary(story: &Story, chapter: &Chapter, settings: &AiSettings) -> String {
-    summary_block_prompt(story, chapter, &chapter.body, 0, 1, settings)
+    summary_block_prompt(story, chapter, &chapter.body, 0, 1, settings, None, &[])
 }
 
 #[test]
@@ -13,6 +14,20 @@ fn local_summary_uses_the_chapter() {
     let summary = local_summary(chapter);
     assert!(summary.len() > 60, "summary was {summary:?}");
     assert!(summary.contains("Mira"), "summary was {summary:?}");
+}
+
+#[test]
+fn the_local_summary_samples_across_a_long_chapter() {
+    let library = Library::sample();
+    let mut chapter = library.stories[0].chapters[0].clone();
+    chapter.body = (0..200)
+        .map(|index| format!("Sentence {index} has words."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let summary = local_summary(&chapter);
+    assert!(summary.contains("Sentence 0 "), "{summary}");
+    assert!(summary.contains("Sentence 119 "), "{summary}");
+    assert!(summary.contains("Sentence 199 "), "{summary}");
 }
 
 #[test]
@@ -233,7 +248,7 @@ fn the_summary_prompt_is_a_plain_text_memory_keeper() {
     let settings = AiSettings::default();
     let prompt = single_summary(story, chapter, &settings);
     assert!(prompt.contains("long-term memory"), "{prompt}");
-    assert!(prompt.contains("Write plain prose only"), "{prompt}");
+    assert!(prompt.contains("Write a record, not a scene"), "{prompt}");
     assert!(!prompt.contains("STRICT JSON"), "{prompt}");
     assert!(!prompt.contains("Output shape"), "{prompt}");
     assert!(prompt.contains("past-tense, third-person"), "{prompt}");
@@ -242,6 +257,10 @@ fn the_summary_prompt_is_a_plain_text_memory_keeper() {
     assert!(
         prompt.contains("do not resolve anything it leaves open"),
         "{prompt}"
+    );
+    assert!(
+        SUMMARY_SYSTEM_PROMPT.contains("not writing fiction"),
+        "a summary must not ride on the prose system prompt: {SUMMARY_SYSTEM_PROMPT}"
     );
     assert!(prompt.contains("PASSAGE:\n"), "{prompt}");
 }
@@ -898,9 +917,28 @@ fn the_assistant_is_not_told_where_the_chapter_stands() {
 }
 
 #[test]
-fn the_premise_block_is_called_the_story_bible() {
-    assert_eq!(PromptBlock::Premise.label(), "Story bible");
-    assert_eq!(PromptBlock::Premise.card_label(), "Story bible");
+fn the_premise_block_is_called_premise() {
+    assert_eq!(PromptBlock::Premise.label(), "Premise");
+    assert_eq!(PromptBlock::Premise.card_label(), "Premise");
+}
+
+#[test]
+fn the_premise_block_carries_the_narration_settings() {
+    let mut library = Library::sample();
+    let story = &mut library.stories[0];
+    story.setup = StorySetup {
+        point_of_view: PointOfView::First,
+        prose_style: ProseStyle::Literary,
+        tense: Tense::Present,
+        content_rating: ContentRating::Sfw,
+        house_rules: "Never name the town.".to_string(),
+    };
+    let block = premise_block(story).expect("the premise block is always sent");
+    assert!(block.contains("First person"), "{block}");
+    assert!(block.contains("Literary prose"), "{block}");
+    assert!(block.contains("Present tense"), "{block}");
+    assert!(block.contains("Content rating SFW"), "{block}");
+    assert!(block.contains("Never name the town."), "{block}");
 }
 
 #[test]
@@ -965,4 +1003,53 @@ fn the_assistant_size_grows_with_its_conversation() {
         busy_tokens > bare_tokens,
         "the assistant's conversation must count: {busy_tokens} vs {bare_tokens}"
     );
+}
+
+#[test]
+fn only_switched_on_banned_phrases_reach_a_prose_prompt() {
+    let library = Library::sample();
+    let story = &library.stories[0];
+    let chapter = &story.chapters[0];
+    let settings = AiSettings {
+        banned_phrases: vec![
+            BannedPhrase {
+                text: "barely above a whisper".to_string(),
+                on: true,
+            },
+            BannedPhrase {
+                text: "little did they know".to_string(),
+                on: false,
+            },
+            BannedPhrase {
+                text: "   ".to_string(),
+                on: true,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let prose = chat_prompt(story, chapter, Action::Continue, "", "", &settings);
+    assert!(prose.contains("barely above a whisper"), "{prose}");
+    assert!(!prose.contains("little did they know"), "{prose}");
+    assert_eq!(prose.matches("BANNED PHRASES").count(), 1, "{prose}");
+
+    let edit = chat_prompt(
+        story,
+        chapter,
+        Action::Rewrite,
+        "",
+        "Some old prose.",
+        &settings,
+    );
+    assert!(edit.contains("barely above a whisper"), "{edit}");
+
+    let off = AiSettings {
+        banned_phrases: vec![BannedPhrase {
+            text: "barely above a whisper".to_string(),
+            on: false,
+        }],
+        ..Default::default()
+    };
+    let prose = chat_prompt(story, chapter, Action::Continue, "", "", &off);
+    assert!(!prose.contains("BANNED PHRASES"), "{prose}");
 }
