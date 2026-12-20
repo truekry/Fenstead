@@ -113,7 +113,7 @@ fn a_cut_reply_is_continued_until_the_sentence_ends() {
         model: "mock".to_string(),
         // Close enough to the prompt that the second round has to share the
         // remaining window instead of asking for the first round's room again.
-        context_limit: 360,
+        context_limit: 440,
         ..Default::default()
     };
     let reply = request_with_target(&settings, "Summarize chapter two.", &[], "", 90)

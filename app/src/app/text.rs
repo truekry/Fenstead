@@ -138,19 +138,6 @@ pub(crate) fn pop_last_message(chapter: &mut Chapter) -> Option<ChatMessage> {
     chapter.chat.pop()
 }
 
-/// Add new facts to a lore entry without losing what was already known.
-pub(crate) fn append_lore(existing: &str, facts: &str) -> String {
-    let existing = existing.trim();
-    let facts = facts.trim();
-    if existing.is_empty() {
-        facts.to_string()
-    } else if facts.is_empty() {
-        existing.to_string()
-    } else {
-        format!("{existing}\n\n{facts}")
-    }
-}
-
 /// Put a draft into the chapter. Choosing Accept is the only place this
 /// happens, and it refuses when the chapter moved since the draft was asked
 /// for, rather than replacing text the model never saw.

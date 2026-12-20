@@ -27,8 +27,8 @@ LORE (facts written in this chapter about a person, place, faction, item or hist
 TARGET: exact existing entry name, or NEW\n\
 NAME: only for a new entry\n\
 CATEGORY: Character, Place, Faction, Item or Lore\n\
-ALIASES:\n\
-TRIGGERS:\n\
+ALIASES: comma-separated other names for this entry only, or NONE\n\
+TRIGGERS: comma-separated distinctive terms from the text, or NONE\n\
 MISSING: requested details this chapter does not give, or NONE\n\
 TEXT: facts from this chapter only\n\
 [[/FOLIO]]\n\
@@ -37,8 +37,8 @@ INVENT (a new character, place, faction or item the author explicitly asks you t
 [[FOLIO:INVENT]]\n\
 NAME: the new name you invent — a proper name, not a relation like \"Tim's mother\"\n\
 CATEGORY: Character, Place, Faction, Item or Lore\n\
-ALIASES:\n\
-TRIGGERS:\n\
+ALIASES: comma-separated other names for this entry only, or NONE\n\
+TRIGGERS: comma-separated distinctive terms from the text, or NONE\n\
 TEXT: the invented personality, appearance and history, respecting every constraint the author gave\n\
 [[/FOLIO]]\n\
 \n\
@@ -46,8 +46,8 @@ RULES\n\
 - Answer first in one or two sentences, then one block at most.\n\
 - Use INVENT only when the author explicitly asks you to invent, create, make up or design something new. Respect their constraints: age, sex, relationship, era and role.\n\
 - Invent freely inside INVENT: give the new thing a real proper name and concrete, usable details. It is a proposal for the author; never present it as something the chapter says.\n\
-- Use LORE only for facts written in this chapter. If the author asks about a detail the chapter lacks, put it in MISSING.\n\
-- Never invent inside LORE or SUMMARY. Never mix invented and chapter facts.\n\
+- Use LORE only for facts written in this chapter. Check existing names and aliases first. For updates use the exact TARGET and return only additional facts, aliases and triggers. Keep field labels in English. If the author asks about a detail the chapter lacks, put it in MISSING.\n\
+- ALIASES must be actual alternative names by which the subject is called. Keep objects, clothing, traits and associated terms in TRIGGERS only. Never explain WHY a person has a nickname unless the source explicitly states the reason. Never infer a motive, personality, cause or diagnosis from a nickname, object or sequence of events. Preserve the wording of explicit facts and the language of the chapter in LORE. Never invent inside LORE or SUMMARY. Never mix invented and chapter facts.\n\
 - Propose only the entry the author named. Do not add other entries.\n\
 - No block for an opinion or a review. For opinions, name what is weak; do not praise by default.\n\
 - \"Summarize what the chapter says about X\" is LORE, not SUMMARY.\n\
@@ -62,7 +62,7 @@ pub(crate) const SUMMARY_FRAME: &str = "You keep the long-term memory of an ongo
 /// What the lorebook pass is asked to do. The answer is parsed field by field,
 /// so this wording lives in the binary and is not editable: changing the shape
 /// would only make the parser guess.
-pub(crate) const LORE_TASK: &str = "Read the passage and find the lore facts in it: names, places, objects, rules or history the story must not contradict. If these facts belong to one of the entries above, set TARGET to that entry's exact name and put only the new facts into TEXT. If they need a new entry, set TARGET to NEW and fill NAME, CATEGORY (Character, Place, Faction, Item or Lore), ALIASES and TRIGGERS. TEXT is one short paragraph in the present tense. Answer with exactly these labels, one field per line, and nothing else.";
+pub(crate) const LORE_TASK: &str = "Read the passage and find the lore facts in it: names, places, objects, rules or history the story must not contradict. If these facts belong to one of the entries above, set TARGET to that entry's exact name and put only the new facts into TEXT. Include new aliases and distinctive trigger words on updates too. Never use NEW for a known name or alias. Keep labels in English. If they need a new entry, set TARGET to NEW and fill NAME, CATEGORY (Character, Place, Faction, Item or Lore), ALIASES and TRIGGERS. TEXT is one short paragraph in the present tense. Answer with exactly these labels, one field per line, and nothing else.";
 
 pub(crate) fn first_lore<'a>(story: &'a Story, category: &str) -> Option<&'a LoreEntry> {
     story.lore.iter().find(|e| e.category == category)
@@ -117,8 +117,13 @@ pub(crate) fn tail(text: &str, max: usize) -> String {
 
 /// The condensed memory of everything outside the recent window. The block is
 /// empty when no earlier chapter has a summary.
-pub(crate) fn story_so_far_block(story: &Story, position: usize, window: usize) -> Option<String> {
-    let recap = story.story_so_far(position, window);
+pub(crate) fn story_so_far_block(
+    story: &Story,
+    position: usize,
+    window: usize,
+    limit: usize,
+) -> Option<String> {
+    let recap = story.story_so_far(position, window, if limit == 0 { 1200 } else { limit / 2 });
     if recap.is_empty() {
         return None;
     }
@@ -136,12 +141,18 @@ pub(crate) fn recent_chapters_block(
     story: &Story,
     position: usize,
     window: usize,
+    limit: usize,
 ) -> Option<String> {
     let recent = story.recent_summaries(position, window);
     if recent.is_empty() {
         return None;
     }
     let mut out = String::from("\nRECENT CHAPTER SUMMARIES:\n");
+    let share = if limit == 0 {
+        700
+    } else {
+        limit / 2 / recent.len()
+    };
     for chapter in recent {
         let number = story
             .chapters
@@ -153,7 +164,7 @@ pub(crate) fn recent_chapters_block(
             "- Chapter {} — {}: {}\n",
             number,
             chapter.title,
-            trim_chars(chapter.summary.trim(), 700)
+            crate::model::memory_excerpt(chapter.summary.trim(), share)
         ));
     }
     Some(out)
@@ -163,12 +174,12 @@ pub(crate) fn recent_chapters_block(
 /// for the chapters outside the window, then the summaries inside it. The order
 /// is deliberate — the recap is background, the recent summaries are what the
 /// next paragraphs must connect to.
-pub(crate) fn prior_context(story: &Story, position: usize, window: usize) -> String {
+pub(crate) fn prior_context(story: &Story, position: usize, window: usize, limit: usize) -> String {
     let mut out = String::new();
-    if let Some(block) = story_so_far_block(story, position, window) {
+    if let Some(block) = story_so_far_block(story, position, window, limit) {
         out.push_str(&block);
     }
-    if let Some(block) = recent_chapters_block(story, position, window) {
+    if let Some(block) = recent_chapters_block(story, position, window, limit) {
         out.push_str(&block);
     }
     out
@@ -240,7 +251,7 @@ pub(crate) fn lorebook_for(story: &Story, text: &str) -> Option<String> {
     let mut out = String::from("\nLOREBOOK (pinned and mentioned entries):\n");
     for entry in entries {
         out.push_str(&format!(
-            "- {} [{}{}]{}{}: {}\n",
+            "- {} [{}{}]{}{}: {} [triggers: {}]\n",
             entry.name,
             entry.category,
             if entry.invented { ", invented" } else { "" },
@@ -254,7 +265,8 @@ pub(crate) fn lorebook_for(story: &Story, text: &str) -> Option<String> {
             } else {
                 ""
             },
-            trim_chars(entry.description.trim(), 260)
+            trim_chars(entry.description.trim(), 260),
+            trim_chars(entry.triggers.trim(), 160)
         ));
     }
     Some(out)
@@ -280,7 +292,7 @@ pub fn story_context(
     if let Some(block) = premise_block(story) {
         out.push_str(&block);
     }
-    out.push_str(&prior_context(story, position, window));
+    out.push_str(&prior_context(story, position, window, 0));
     out.push_str(&chapter_position_block(story, position, chapter));
     out.push_str(&current_chapter_block(chapter, chapter_chars));
     if let Some(block) = lorebook_block(story, chapter) {
@@ -589,6 +601,7 @@ pub fn chapter_excerpt_chars(action: Action, settings: &AiSettings) -> usize {
     if action == Action::Brainstorm {
         match settings.context_limit {
             0 => 12_000,
+            tokens if tokens >= 32768 => tokens.saturating_mul(3) / 2,
             tokens => (tokens / 2 * 4).clamp(6_000, 24_000),
         }
     } else {
@@ -667,11 +680,21 @@ fn prose_prompt(
         (PromptBlock::Premise, premise_block(story)),
         (
             PromptBlock::StorySoFar,
-            story_so_far_block(story, position, settings.recent_window()),
+            story_so_far_block(
+                story,
+                position,
+                settings.recent_window(),
+                settings.context_limit,
+            ),
         ),
         (
             PromptBlock::RecentChapters,
-            recent_chapters_block(story, position, settings.recent_window()),
+            recent_chapters_block(
+                story,
+                position,
+                settings.recent_window(),
+                settings.context_limit,
+            ),
         ),
         (
             PromptBlock::ChapterPosition,
@@ -697,31 +720,60 @@ fn assistant_prompt(
     task: &str,
     settings: &AiSettings,
 ) -> String {
-    // The assistant has to answer questions about the chapter it can see, so it
-    // gets more of the page than a prose draft does. When the endpoint reports
-    // its window, half of it is reserved for the chapter; the helper keeps that
-    // rule in one place.
+    // Fit the chapter after the enabled context blocks and the reply reserve.
     let chapter_chars = chapter_excerpt_chars(Action::Brainstorm, settings);
-    let blocks = [
+    let mut blocks = [
         (PromptBlock::Task, Some(format!("TASK:\n{task}\n"))),
         (PromptBlock::Story, Some(story_block(story))),
         (PromptBlock::Premise, premise_block(story)),
         (
             PromptBlock::StorySoFar,
-            story_so_far_block(story, position, settings.recent_window()),
+            story_so_far_block(
+                story,
+                position,
+                settings.recent_window(),
+                settings.context_limit,
+            ),
         ),
         (
             PromptBlock::RecentChapters,
-            recent_chapters_block(story, position, settings.recent_window()),
+            recent_chapters_block(
+                story,
+                position,
+                settings.recent_window(),
+                settings.context_limit,
+            ),
         ),
-        (
-            PromptBlock::CurrentChapter,
-            Some(current_chapter_block(chapter, chapter_chars)),
-        ),
+        (PromptBlock::CurrentChapter, None),
         (PromptBlock::Lorebook, lorebook_block(story, chapter)),
     ];
     let order = normalized_order(&settings.prompts.chat_order, &PromptBlock::CHAT_ORDER);
     let disabled = normalized_disabled(&settings.prompts.chat_disabled, &PromptBlock::CHAT_ORDER);
+    let body = chapter.body.trim();
+    let budget = if settings.context_limit == 0 {
+        body.chars().take(chapter_chars).map(char::len_utf8).sum()
+    } else {
+        let fixed = chosen(&blocks, &order, &disabled);
+        let overhead = estimated_tokens(&fixed)
+            + estimated_tokens(SYSTEM_PROMPT)
+            + estimated_tokens(ASSISTANT_FRAME)
+            + settings.max_tokens as usize
+            + 128;
+        (settings.context_limit * CONTEXT_FILL_PERCENT / 100)
+            .saturating_sub(overhead)
+            .saturating_mul(3)
+    };
+    let chapter_text = if body.len() <= budget {
+        current_chapter_block(chapter, body.len())
+    } else {
+        format!("\nCURRENT CHAPTER — {} (partial excerpt, middle omitted; do not infer missing facts):\n{}\n",chapter.title,crate::model::memory_excerpt(body,budget))
+    };
+    if let Some((_, slot)) = blocks
+        .iter_mut()
+        .find(|(kind, _)| *kind == PromptBlock::CurrentChapter)
+    {
+        *slot = Some(chapter_text);
+    }
     let mut prompt = chosen(&blocks, &order, &disabled);
     // The assistant rules are fixed: they are not a writing block and do not
     // belong in any sortable layout.
@@ -803,26 +855,31 @@ fn chapter_summary_block(chapter: &Chapter) -> Option<String> {
 /// merge pass joins them after every block is done.
 /// What earlier blocks already summarized, for names and continuity. Kept
 /// compact: the first two summaries (where names usually arrive) plus the most
-/// recent ones, up to about 1,500 words. Returns `None` for the first block.
-pub(crate) fn earlier_summaries_context(parts: &[String]) -> Option<String> {
-    const BUDGET: usize = 6_000;
+/// recent ones, within the supplied byte budget. Returns `None` for the first block.
+pub(crate) fn earlier_summaries_context(parts: &[String], budget: usize) -> Option<String> {
     if parts.is_empty() {
         return None;
     }
-    let mut chosen: Vec<usize> = (0..parts.len().min(2)).collect();
-    let mut used: usize = chosen.iter().map(|index| parts[*index].len()).sum();
-    for index in (0..parts.len()).rev() {
-        if chosen.contains(&index) {
+    let mut chosen = std::collections::BTreeSet::new();
+    let mut used = 0usize;
+    for index in [parts.len() - 1, 0, 1]
+        .into_iter()
+        .chain((0..parts.len()).rev())
+    {
+        if index >= parts.len() || chosen.contains(&index) {
             continue;
         }
-        let len = parts[index].len();
-        if used + len > BUDGET {
-            break;
+        let len = parts[index].len() + 2;
+        if used + len > budget {
+            continue;
         }
-        chosen.push(index);
+        chosen.insert(index);
         used += len;
     }
-    chosen.sort_unstable();
+    if chosen.is_empty() {
+        return None;
+    }
+
     let mut out = String::from(
         "EARLIER IN THIS CHAPTER (read-only context for names and continuity; do not summarize it again):\n",
     );
@@ -860,6 +917,7 @@ pub fn summary_block_prompt(
         None => PromptKind::Summary.instruction(&settings.prompts),
     };
     let passage = passage.trim();
+    let language = summary_language(passage, PromptKind::Summary.is_edited(&settings.prompts));
 
     // The first block carries the earlier chapters, so the summary begins with
     // the same memory as the rest of the app. Later blocks see only the story
@@ -870,7 +928,12 @@ pub fn summary_block_prompt(
         format!(
             "PREMISE: {}\n{}",
             story.premise.trim(),
-            prior_context(story, position, settings.recent_window())
+            prior_context(
+                story,
+                position,
+                settings.recent_window(),
+                settings.context_limit
+            )
         )
     } else {
         format!("PREMISE: {}", story.premise.trim())
@@ -883,9 +946,17 @@ pub fn summary_block_prompt(
     } else {
         String::new()
     };
-    let earlier = earlier_summaries_context(earlier).unwrap_or_default();
+    let earlier = earlier_summaries_context(
+        earlier,
+        if settings.context_limit == 0 {
+            6000
+        } else {
+            settings.context_limit
+        },
+    )
+    .unwrap_or_default();
     format!(
-        "{SUMMARY_FRAME}\n\n{instruction}\n\nSTORY: {}\n{}\nCHAPTER: {}\n\n{earlier}{part_note}PASSAGE:\n{passage}",
+        "{SUMMARY_FRAME}\n\n{instruction}\n\nSTORY: {}\n{}\nCHAPTER: {}\n\n{earlier}{part_note}{language}\nLink names to all aliases and nicknames explicitly. Keep explicitly unresolved questions and conditions for future actions. Do not infer new questions. Condense repeated movements and background sounds first.\nPASSAGE:\n{passage}",
         story.title, memory, chapter.title,
     )
 }
@@ -896,12 +967,20 @@ pub fn summary_block_prompt(
 /// length is the author's whole-chapter target, not the per-block target.
 pub fn summary_merge_prompt(combined: &str, min_words: u32, max_words: u32) -> String {
     let mut prompt = format!(
-        "{SUMMARY_FRAME}\n\nEDITING TASK:\nBelow are the summaries of the consecutive blocks of one chapter, in reading order. Rewrite them as one continuous past-tense, third-person summary of that chapter — a plain record of what happens, in short factual sentences, with no imagery, atmosphere, mood or figurative language. This is an edit, not a new scene and not a review: use only the facts in the text, do not add themes, mood, interpretation or commentary, and do not invent anything. Keep every event from every block, in order; when space is tight, shorten the sentences, never drop an event. Remove repetition and seams; keep each fact, name, number, date, distance and open question exactly once. Start directly with the first event and end with the last unresolved fact. If the blocks named the same person in different ways, use the proper name throughout; never keep \"the woman\", \"the man\" or a similar epithet once a name is known. Do not repeat these instructions, any labels or headings, and do not pad or repeat sentences.\n\nCOMBINED BLOCK SUMMARIES:\n{}",
+        "{SUMMARY_FRAME}\n\nEDITING TASK:\nBelow are the summaries of the consecutive blocks of one chapter, in reading order. Rewrite them as one continuous past-tense, third-person summary of that chapter — a plain record of what happens, in short factual sentences, with no imagery, atmosphere, mood or figurative language. This is an edit, not a new scene and not a review: use only the facts in the text, do not add themes, mood, interpretation or commentary, and do not invent anything. Keep every event from every block, in order; when space is tight, shorten the sentences, never drop an event. Remove repetition and seams; keep each fact, name, number, date, distance and open question exactly once. Start directly with the first event and end with the last unresolved fact. Preserve every nickname, alias and its link to the proper name. Use the proper name for later references; never keep \"the woman\", \"the man\" or a similar epithet once a name is known. Do not repeat these instructions, any labels or headings, and do not pad or repeat sentences.\n\nCOMBINED BLOCK SUMMARIES:\n{}",
         combined.trim()
     );
     if max_words > 0 {
         prompt.push_str(&format!("\n\n{}", length_range_line(min_words, max_words)));
     }
+    let language = summary_language(combined, false);
+    let anchors = continuity_sentences(combined);
+    if !anchors.is_empty() {
+        prompt.push_str(&format!(
+            "\n\nContinuity check (from the blocks above, in story order):\n{anchors}"
+        ));
+    }
+    prompt.push_str(&format!("\n\nCondense repeated actions, routes and sounds first. Preserve aliases alongside real names. Preserve conditions and deadlines, including when an action is permitted. Retain only explicitly unresolved issues, and respect later resolutions. Do not copy the checklist. {language}"));
     prompt
 }
 
@@ -918,23 +997,33 @@ pub fn lore_prompt(story: &Story, passage: &str) -> String {
     if story.lore.is_empty() {
         out.push_str("(none yet)\n");
     } else {
-        for entry in story.lore.iter().take(80) {
+        let mut entries: Vec<_> = story.lore.iter().collect();
+        let hits = story.mentioned_lore(passage);
+        entries.sort_by_key(|e| !hits.iter().any(|hit| hit.key == e.key));
+        for entry in entries.into_iter().take(80) {
             let aliases = if entry.aliases.trim().is_empty() {
                 String::new()
             } else {
                 format!(" (also: {})", entry.aliases.trim())
             };
             out.push_str(&format!("- {} [{}]{}", entry.name, entry.category, aliases));
+            if !entry.triggers.trim().is_empty() {
+                out.push_str(&format!(" (triggers: {})", entry.triggers.trim()));
+            }
             if !entry.description.trim().is_empty() {
                 out.push_str(&format!(": {}", trim_chars(entry.description.trim(), 160)));
             }
             out.push('\n');
         }
     }
-    // The selection can be long; the lore facts are in it, not the whole page.
+    let language = if german_prose(passage) {
+        "Schreibe TEXT auf Deutsch. Übernimm für TARGET nur den Namen ohne Kategorie oder Zusätze. ALIASES enthält ausschließlich weitere Namen, mit denen der Eintrag selbst bezeichnet wird. Gegenstände, Kleidung, Eigenschaften und andere verwandte Begriffe gehören nur in TRIGGERS. Erfinde keine Begründungen für Spitznamen. Die Feldbezeichnungen bleiben englisch."
+    } else {
+        "Write TEXT in the language of the passage. For TARGET copy only the name without category or metadata. Only actual alternate names of the subject belong in ALIASES. Keep associated terms and attributes in TRIGGERS only."
+    };
     out.push_str(&format!(
-        "\nPASSAGE:\n{}\n\nTASK:\n{LORE_TASK}\n\nAnswer with exactly these label lines, filled in, and nothing else. No prose, no headings, no special tokens and no channel markers.\nTARGET: <existing entry name or NEW>\nNAME: <only for a new entry>\nCATEGORY: <Character|Place|Faction|Item|Lore>\nALIASES: <comma-separated, optional>\nTRIGGERS: <comma-separated, optional>\nTEXT: <the facts>\n\nWrite the filled answer now.\n",
-        trim_chars(passage.trim(), 5000)
+        "\nPASSAGE:\n{}\n\nTASK:\n{LORE_TASK}\n\nAnswer with exactly these label lines, filled in, and nothing else. No prose, no headings, no special tokens and no channel markers.\nTARGET: <existing entry name or NEW>\nNAME: <only for a new entry>\nCATEGORY: <Character|Place|Faction|Item|Lore>\nALIASES: <comma-separated, optional>\nTRIGGERS: <comma-separated, optional>\nTEXT: <the facts>\n\n{language}\n",
+        passage.trim()
     ));
     out
 }

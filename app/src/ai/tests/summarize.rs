@@ -191,7 +191,7 @@ fn a_six_thousand_word_chapter_is_five_blocks_and_keeps_every_word() {
 #[test]
 fn the_word_target_is_the_target_of_each_block() {
     let mut settings = AiSettings::default();
-    assert_eq!(summary_block_words(&settings), 90);
+    assert_eq!(summary_block_words(&settings), 200);
 
     settings.prompts.summary.words = Some(140);
     assert_eq!(summary_block_words(&settings), 140);
@@ -250,7 +250,7 @@ fn earlier_summaries_keep_the_intro_and_the_recent_blocks() {
     let parts: Vec<String> = (0..400)
         .map(|index| format!("Block {index} names Mira Vale."))
         .collect();
-    let text = earlier_summaries_context(&parts).expect("context");
+    let text = earlier_summaries_context(&parts, 6000).expect("context");
     assert!(text.contains("Block 0 "), "the intro must survive");
     assert!(text.contains("Block 399 "), "the latest must survive");
     assert!(
@@ -352,13 +352,13 @@ fn the_merge_range_scales_with_the_chapter_and_has_safe_bounds() {
     assert_eq!(summary_min_words(&settings), DEFAULT_SUMMARY_MIN_WORDS);
     assert_eq!(DEFAULT_SUMMARY_MIN_WORDS, 150);
     assert_eq!(summary_max_percent(&settings), DEFAULT_SUMMARY_MAX_PERCENT);
-    assert_eq!(DEFAULT_SUMMARY_MAX_PERCENT, 5);
+    assert_eq!(DEFAULT_SUMMARY_MAX_PERCENT, 10);
 
-    // 5 % of 6,000 words is 300; a short chapter keeps the 150-word floor.
-    assert_eq!(summary_range(6_000, &settings), (150, 300));
+    // 10 % of 6,000 words is 600; a short chapter keeps the 150-word floor.
+    assert_eq!(summary_range(6_000, &settings), (150, 600));
     assert_eq!(summary_range(1_000, &settings), (150, 150));
-    assert_eq!(summary_range(10_000, &settings), (150, 500));
-    assert_eq!(summary_range(6_001, &settings), (150, 301), "round up");
+    assert_eq!(summary_range(10_000, &settings), (150, 1000));
+    assert_eq!(summary_range(6_001, &settings), (150, 601), "round up");
 
     settings.prompts.summary_min_words = Some(50);
     assert_eq!(summary_min_words(&settings), 100, "lowest floor is 100");
@@ -399,5 +399,89 @@ fn a_single_block_uses_the_whole_chapter_range() {
         prompt.contains("at least 150 and at most 300 words"),
         "{prompt}"
     );
-    assert!(!prompt.contains("at most 90 words"), "{prompt}");
+    assert!(!prompt.contains("at most 200 words"), "{prompt}");
+}
+
+#[test]
+fn extreme_spans_preserve_the_source_and_respect_utf8() {
+    let body = "Tür ".repeat(6001);
+    let blocks = summary_blocks(&body, 1000);
+    assert_eq!(
+        all_words(&body, &blocks),
+        body.split_whitespace().collect::<Vec<_>>()
+    );
+    assert!(blocks.iter().all(|r| words(&body[r.clone()]) <= 1000));
+    let huge = "漢字🦊".repeat(9000);
+    let ranges = summary_blocks(&huge, 1000);
+    assert!(ranges.iter().all(|r| !r.is_empty() && r.len() <= 24000));
+    assert_eq!(
+        ranges.iter().map(|r| &huge[r.clone()]).collect::<String>(),
+        huge
+    );
+    let quoted = "„Ende.“ ".repeat(1500);
+    assert_eq!(summary_blocks(&quoted, 1000).len(), 2);
+}
+
+#[test]
+fn local_windows_keep_endings_and_exclude_future_chapters() {
+    let mut library = Library::sample();
+    let story = &mut library.stories[0];
+    story.chapters[0].summary = format!("Mira {}OLD_END.", "Wald ".repeat(600));
+    story.chapters[1].summary = format!("Tara {}RECENT_END.", "Tür ".repeat(600));
+    story.chapters[2].summary = "FUTURE_SECRET".into();
+    for limit in [32768, 131072] {
+        let context = prior_context(story, 2, 1, limit);
+        assert!(context.contains("OLD_END.") && context.contains("RECENT_END."));
+        assert!(!context.contains("FUTURE_SECRET"));
+        let settings = AiSettings {
+            context_limit: limit,
+            ..Default::default()
+        };
+        let parts = vec!["Mira fand den Schlüssel. ".repeat(45); 20];
+        let prompt = summary_block_prompt(
+            story,
+            &story.chapters[2],
+            &"Wald. ".repeat(2000),
+            20,
+            21,
+            &settings,
+            None,
+            &parts,
+        );
+        assert_eq!(prompt.matches("Mira fand").count(), 900);
+        let messages = messages_for(&prompt, &[], "", Some(SUMMARY_SYSTEM_PROMPT));
+        assert!(message_room(&settings, &messages).unwrap() >= target_reply_tokens(200) as usize);
+    }
+}
+
+#[test]
+fn language_and_continuity_follow_the_text_and_custom_instructions() {
+    let source="Die Pilotin wurde von der Crew Sturmvogel genannt. Sie hielt die Maschine an. Wer den Tank geleert hatte, blieb unbekannt.";
+    assert!(german_prose(source));
+    assert!(!german_prose(
+        "The pilot was known as Raven and she kept the key."
+    ));
+    let hints = continuity_sentences(source);
+    assert!(hints.contains("Sturmvogel") && hints.contains("Tank"));
+    assert!(!hints.contains("Maschine"));
+    let merge = summary_merge_prompt(source, 150, 180);
+    assert!(merge.contains("auf Deutsch"));
+    assert_eq!(merge.matches("Sturmvogel").count(), 2);
+    assert_eq!(merge.matches("Tank").count(), 2);
+    let mut settings = AiSettings::default();
+    settings.prompts.summary.text = "Always write in Spanish.".into();
+    let library = Library::sample();
+    let story = &library.stories[0];
+    let prompt = summary_block_prompt(
+        story,
+        &story.chapters[0],
+        source,
+        0,
+        1,
+        &settings,
+        None,
+        &[],
+    );
+    assert!(prompt.contains("Always write in Spanish."));
+    assert!(!prompt.contains("auf Deutsch"));
 }

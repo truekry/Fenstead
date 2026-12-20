@@ -467,7 +467,7 @@ fn the_summary_window_decides_what_travels_alone() {
     assert_eq!(recent, vec!["A House With No Door"]);
 
     // Everything before it is condensed, and nothing from the window leaks in.
-    let recap = story.story_so_far(2, 1);
+    let recap = story.story_so_far(2, 1, 1200);
     assert!(
         recap.starts_with("Mira returns to Brinehouse"),
         "recap was {recap:?}"
@@ -478,7 +478,7 @@ fn the_summary_window_decides_what_travels_alone() {
     );
 
     // A window wider than the story leaves no recap at all.
-    assert!(story.story_so_far(2, 9).is_empty());
+    assert!(story.story_so_far(2, 9, 1200).is_empty());
 }
 
 #[test]
@@ -494,7 +494,7 @@ fn a_long_story_is_condensed_but_keeps_every_chapter() {
         );
         story.chapters.push(extra);
     }
-    let recap = story.story_so_far(story.chapters.len(), 0);
+    let recap = story.story_so_far(story.chapters.len(), 0, 1200);
     assert!(
         recap.chars().count() < 1600,
         "recap was {} characters",

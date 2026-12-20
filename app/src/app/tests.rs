@@ -153,9 +153,10 @@ fn an_elaborate_draft_replaces_its_passage_too() {
 
 #[test]
 fn lore_facts_are_appended_without_losing_the_old_text() {
-    assert_eq!(append_lore("", "New."), "New.");
-    assert_eq!(append_lore("Old.", ""), "Old.");
-    assert_eq!(append_lore("Old.", "New."), "Old.\n\nNew.");
+    let mut entry = Library::sample().stories[0].lore[0].clone();
+    entry.description = "Old.".into();
+    ai::merge_lore_fields(&mut entry, "New.", "", "");
+    assert_eq!(entry.description, "Old.\n\nNew.");
 }
 
 #[test]

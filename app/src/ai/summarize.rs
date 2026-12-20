@@ -16,7 +16,7 @@ pub const SUMMARY_BLOCK_MIN_WORDS: usize = 1000;
 pub const SUMMARY_BLOCK_MAX_WORDS: usize = 2000;
 
 /// Byte ranges of the chapter's blocks, in reading order. Every word appears
-/// exactly once; a block ends at a sentence end, never in the middle of one.
+/// exactly once; a block ends at a sentence end, except for extreme unpunctuated spans.
 /// When the next sentence would push the block over the target, the block ends
 /// at the previous sentence — so it can run slightly past the target only when
 /// a single sentence is longer than the target itself.
@@ -32,15 +32,35 @@ pub fn summary_blocks(body: &str, target_words: usize) -> Vec<Range<usize>> {
         if count == 0 {
             continue;
         }
-        if start.is_some() && words + count > target {
+        if start.is_some() && (words + count > target || range.end - start.unwrap_or(0) > 24000) {
             blocks.push(start.take().unwrap_or(0)..end);
             words = 0;
         }
-        if start.is_none() {
-            start = Some(range.start);
+        // A missing full stop must not turn a manuscript into one request.
+        if count > target * 2 || range.len() > 24000 {
+            for word in word_ranges(body, range.clone()) {
+                if let Some(begin) = start {
+                    if words >= target || word.end - begin > 24000 {
+                        blocks.push(begin..end);
+                        start = None;
+                        words = 0;
+                    }
+                }
+                let mut at = word.start;
+                while word.end - at > 24000 {
+                    let cut = body.floor_char_boundary(at + 24000);
+                    blocks.push(at..cut);
+                    at = cut;
+                }
+                start.get_or_insert(at);
+                words += 1;
+                end = word.end;
+            }
+        } else {
+            start.get_or_insert(range.start);
+            words += count;
         }
         end = range.end;
-        words += count;
     }
     if let Some(begin) = start {
         if end > begin {
@@ -66,7 +86,7 @@ pub const SUMMARY_MIN_WORDS_FLOOR: u32 = 100;
 pub const SUMMARY_MIN_WORDS_CEIL: u32 = 1000;
 
 /// The default ceiling, as a share of the chapter's own words.
-pub const DEFAULT_SUMMARY_MAX_PERCENT: u32 = 5;
+pub const DEFAULT_SUMMARY_MAX_PERCENT: u32 = 10;
 /// The author cannot set the share below this.
 pub const SUMMARY_MAX_PERCENT_FLOOR: u32 = 1;
 /// The author cannot set the share above this.
@@ -151,7 +171,7 @@ pub fn trim_to_target(text: &str, target_words: u32) -> (String, bool) {
 /// Sentence ranges of the chapter, trimmed, in reading order. A sentence ends
 /// at `.`, `!` or `?`, even when a closing quote or bracket follows it. A
 /// paragraph break without punctuation does not end a sentence.
-fn sentence_ranges(body: &str) -> Vec<Range<usize>> {
+pub(super) fn sentence_ranges(body: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
     let mut end = 0usize;
@@ -177,7 +197,10 @@ fn sentence_ranges(body: &str) -> Vec<Range<usize>> {
 fn ends_sentence_text(text: &str) -> bool {
     let mut chars = text.trim_end().chars().rev().peekable();
     while let Some(&ch) = chars.peek() {
-        if matches!(ch, '"' | '\'' | '”' | '’' | ')' | ']' | '»') {
+        if matches!(
+            ch,
+            '"' | '\'' | '”' | '’' | ')' | ']' | '»' | '«' | '“' | '‘' | '›' | '‹'
+        ) {
             chars.next();
         } else {
             break;
@@ -203,4 +226,107 @@ fn word_ranges(body: &str, range: Range<usize>) -> Vec<Range<usize>> {
         out.push(range.start + begin..range.start + text.len());
     }
     out
+}
+
+/// A conservative hint for German prose. Other languages follow the source.
+/// Explicit author instructions take precedence over automatic hints.
+pub(crate) fn german_prose(text: &str) -> bool {
+    let mut german = 0;
+    let mut english = 0;
+    for word in text
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .take(600)
+    {
+        match word.to_lowercase().as_str() {
+            "der" | "die" | "das" | "den" | "dem" | "des" | "und" | "nicht" | "eine" | "einer"
+            | "einen" | "mit" | "auf" | "sie" | "war" | "wurde" | "sich" | "blieb" | "hatte"
+            | "im" | "am" | "für" => german += 1,
+            "the" | "and" | "was" | "she" | "he" | "they" | "his" | "her" | "with" | "from"
+            | "had" | "were" => english += 1,
+            _ => {}
+        }
+    }
+    german >= 3 && german > english * 2
+}
+
+pub(crate) fn summary_language(text: &str, custom: bool) -> &'static str {
+    if custom {
+        "Use the passage language unless the author's summary instruction explicitly requests another language."
+    } else if german_prose(text) {
+        "Schreibe die gesamte Zusammenfassung auf Deutsch. Nenne auch Rufnamen und Spitznamen. Bewahre Verbote, Bedingungen, Fristen, Zahlen und ausdrücklich offene Fragen. Erfinde keine Fragen. Fasse wiederholte Tätigkeiten in einem Satz zusammen, ohne Routen oder Geräusche aufzuzählen."
+    } else {
+        "Write entirely in the language of the source text. Do not translate it into English."
+    }
+}
+
+pub(crate) fn has_unresolved(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "ungeklärt",
+        "unbekannt",
+        "unklar",
+        "ungewiss",
+        "offen,",
+        "blieb offen",
+        "blieben offen",
+        "unbeantwortet",
+        "unaufgeklärt",
+        "niemand wusste",
+        "wusste nicht",
+        "unresolved",
+        "unknown",
+        "remained open",
+        "unclear",
+        "unanswered",
+        "?",
+    ]
+    .iter()
+    .any(|key| lower.contains(key))
+}
+
+pub(crate) fn continuity_sentences(text: &str) -> String {
+    let mut lines = Vec::new();
+    let mut bytes = 0;
+    for range in sentence_ranges(text).into_iter().rev() {
+        let sentence = &text[range];
+        let lower = sentence.to_lowercase();
+        if has_unresolved(sentence)
+            || [
+                "durfte",
+                "darf ",
+                "erst wenn",
+                "nur wenn",
+                "verboten",
+                "frühestens",
+                "spätestens",
+                "not until",
+                "only after",
+                "forbidden",
+                "only if",
+                "genannt",
+                "nannten",
+                "nannte",
+                "bekannt als",
+                "spitzname",
+                "rufname",
+                "deckname",
+                "beiname",
+                "alias",
+                "nickname",
+                "known as",
+                "called",
+            ]
+            .iter()
+            .any(|key| lower.contains(key))
+        {
+            if bytes + sentence.len() > 2400 {
+                continue;
+            }
+            bytes += sentence.len();
+            lines.push(sentence);
+        }
+    }
+    lines.reverse();
+    lines.join("\n")
 }

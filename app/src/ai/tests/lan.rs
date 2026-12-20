@@ -499,3 +499,332 @@ fn mock_endpoint_round_trip() {
     assert_eq!(reply, "The bell answered.");
     worker.join().expect("mock server finished");
 }
+
+/// Synthetic German workflow. No library, manuscript files or credentials are read.
+#[test]
+#[ignore = "requires a local FOLIO_LAN_URL with a reported context"]
+fn german_lan_memory_and_lore() {
+    german_workflow(false);
+}
+
+#[test]
+#[ignore = "requires FOLIO_LAN_URL and at least 32K context"]
+fn german_lan_long_chapter() {
+    german_workflow(true);
+}
+
+fn german_workflow(long: bool) {
+    let mut settings = lan_settings();
+    let models = list_models(&settings).expect("model discovery");
+    settings.context_limit = models.context_limit.expect("reported context");
+    println!(
+        "model={:?} context={}",
+        models.names, settings.context_limit
+    );
+    assert!(settings.context_limit >= 8192);
+    if long {
+        assert!(settings.context_limit >= 32768);
+    }
+    settings.summary_block_size = 1000;
+    let mut story = Library::sample().stories.remove(0);
+    story.title = "Das verriegelte Wehr".into();
+    story.premise = "Eine Schleusenwärterin untersucht einen Sabotageversuch.".into();
+    story.lore.clear();
+    story.chapters.truncate(1);
+    story.chapters[0].title = "Die Nacht am Wehr".into();
+    story.chapters[0].summary.clear();
+    let intro="Am 17. Oktober übernahm Jule Fenn die Nachtwache am Nordwehr. Die Schleusenwärterin wurde von der Mannschaft nur Silberfink genannt. Ihr Erkennungszeichen war ein rotes Halstuch. Sie bewahrte den Messingschlüssel in ihrer linken Stiefeltasche auf.";
+    let mut body = intro.to_owned();
+    for (i, place) in [
+        "Steg",
+        "Pumpenhaus",
+        "Wartungsweg",
+        "Balkon",
+        "Hof",
+        "Anleger",
+        "Brückenkopf",
+        "Garten",
+        "Kanal",
+        "Tunnel",
+        "Speicher",
+        "Vorplatz",
+        "Zaun",
+        "Bootsschuppen",
+        "Damm",
+        "Kran",
+        "Pegel",
+        "Wasserturm",
+        "Kai",
+        "Leuchtturm",
+        "Schuppen",
+        "Eingang",
+        "Uferweg",
+        "Bahndamm",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let sound = [
+            "das Plätschern des Wassers",
+            "der Wind in den Pappeln",
+            "ein leises Knacken im Gebälk",
+            "das Klappern loser Fensterläden",
+        ][i % 4];
+        body.push_str(&format!("\n\nAm {place} blieb Jule eine Weile stehen. Sie wartete, bis sich ihre Augen an die Dunkelheit gewöhnt hatten. Erst da fiel ihr auf, wie deutlich {sound} zu hören war. In dieser Nacht schien jedes Geräusch von weit her über das Wasser zu kommen. Sie zog den Kragen hoch und ging langsam weiter."));
+        if i == 10 {
+            body.push_str(" Unter einer Bohle entdeckte Jule den versiegelten Brief mit der Nummer 731. Sie durfte ihn erst bei Sonnenaufgang öffnen.");
+        }
+        if i == 19 {
+            body.push_str(" Um 03:40 Uhr brach das Sicherungsseil. Jule sperrte die Schleuse und übergab den Messingschlüssel an den Lotsen Oskar Reet.");
+        }
+    }
+    if long {
+        for place in [
+            "Werkstatt",
+            "Werft",
+            "Halle",
+            "Kammer",
+            "Mühle",
+            "Schmiede",
+            "Kapelle",
+            "Küche",
+            "Schule",
+            "Fähre",
+            "Wache",
+            "Brücke",
+            "Schleuse",
+            "Bucht",
+            "Insel",
+            "Landstraße",
+            "Bahnstation",
+            "Poststelle",
+            "Bäckerei",
+            "Druckerei",
+            "Ziegelei",
+            "Brauerei",
+            "Molkerei",
+            "Fabrik",
+            "Zentrale",
+            "Hütte",
+            "Anlegestelle",
+            "Scheune",
+            "Gärtnerei",
+            "Herberge",
+            "Apotheke",
+            "Töpferei",
+            "Turnhalle",
+            "Baustelle",
+            "Kirche",
+            "Einfahrt",
+        ] {
+            body.push_str(&format!("\n\nVor der {place} prüfte Jule noch einmal den Funkempfang. Sie drückte die Sendetaste und lauschte auf eine Antwort. Nichts war zu hören. Sie stellte die Lautstärke höher, hob das Gerät über den Kopf und versuchte es erneut. Wieder blieb es still. Sie vermerkte den Ort auf ihrer Karte und setzte die Suche fort."));
+            if place == "Brücke" {
+                body.push_str(" Dort entdeckte sie den verschwundenen Funkkoffer mit der Seriennummer 8452. Die Batterie fehlte.");
+            }
+        }
+    }
+    body.push_str(" Auf dem Rückweg sah Jule die frisch durchtrennte Telefonleitung. Der Brief blieb ungeöffnet. Wer das Seil zerschnitten hatte, blieb unbekannt.");
+    story.chapters[0].body = body.clone();
+    let blocks = summary_blocks(&body, summary_block_size(&settings));
+    println!(
+        "words={} blocks={}",
+        body.split_whitespace().count(),
+        blocks.len()
+    );
+    if long {
+        assert!(blocks.len() >= 4);
+    } else {
+        assert_eq!(blocks.len(), 2);
+    }
+    let send =
+        |tag: &str, prompt: String, system: Option<&str>, words: u32, temp: f32, cont: bool| {
+            let mut cfg = settings.clone();
+            cfg.temperature = cfg.temperature.min(temp);
+            if system == Some(SUMMARY_SYSTEM_PROMPT) {
+                cfg.max_tokens = cfg.max_tokens.max(target_reply_tokens(words));
+            }
+            let messages = messages_for(&prompt, &[], "", system);
+            println!(
+                "{tag} prompt_bytes={} room={:?}",
+                prompt.len(),
+                message_room(&cfg, &messages)
+            );
+            let reply = stream_with_target(
+                &cfg,
+                &prompt,
+                &[],
+                "",
+                system,
+                words,
+                cont,
+                &AtomicBool::new(false),
+                &mut |_: &str| {},
+            )
+            .expect("model reply");
+            println!(
+                "{tag} words={} truncated={}\n{}",
+                reply.text.split_whitespace().count(),
+                reply.truncated,
+                reply.text
+            );
+            reply
+        };
+    let mut parts = Vec::new();
+    let mut complete = true;
+    for (i, r) in blocks.iter().enumerate() {
+        let p = summary_block_prompt(
+            &story,
+            &story.chapters[0],
+            &body[r.clone()],
+            i,
+            blocks.len(),
+            &settings,
+            None,
+            &parts,
+        );
+        let reply = send(
+            "BLOCK",
+            p,
+            Some(SUMMARY_SYSTEM_PROMPT),
+            summary_block_words(&settings),
+            0.3,
+            true,
+        );
+        complete &= !reply.truncated;
+        parts.push(complete_summary(&reply.text).0);
+    }
+    let (min, max) = summary_range(body.split_whitespace().count(), &settings);
+    let combined = parts.join("\n\n");
+    let reply = send(
+        "MERGE",
+        summary_merge_prompt(&combined, min, max),
+        Some(SUMMARY_SYSTEM_PROMPT),
+        max,
+        0.2,
+        true,
+    );
+    let merged = complete_summary(&reply.text).0;
+    for fact in [
+        "Jule",
+        "Silberfink",
+        "Nordwehr",
+        "17",
+        "731",
+        "03:40",
+        "Oskar",
+        "Reet",
+    ] {
+        println!(
+            "marker {fact} block={} merge={}",
+            combined.contains(fact),
+            merged.contains(fact)
+        );
+    }
+    story.chapters[0].summary = merged.clone();
+    let ask="Lege im Lorebook einen Eintrag für Jule Fenn aus diesem Kapitel an. Übernimm ihren Rufnamen als Alias, passende Triggerwörter, Beruf und Erkennungszeichen.";
+    let chat = |story: &Story, ask: &str| {
+        let p = chat_prompt(
+            story,
+            &story.chapters[0],
+            Action::Brainstorm,
+            ask,
+            "",
+            &settings,
+        );
+        let r = send(
+            "CHAT",
+            p,
+            None,
+            Action::Brainstorm.kind().words(&settings.prompts),
+            settings.temperature,
+            true,
+        );
+        parse_assistant_reply(&r.text, story, ask)
+    };
+    let created = chat(&story, ask);
+    println!("CREATE {:?}", created.action);
+    let mut creation_ok = false;
+    if let Some(AssistantAction::Lore(ref item)) = created.action {
+        creation_ok = matches!(apply_lore_suggestion(&mut story, item), Some((_, true)));
+        let _ = apply_lore_suggestion(&mut story, item);
+        println!("CREATE repeated count={}", story.lore.len());
+    }
+    let selection=send("SELECTION",lore_prompt(&story,intro),Some("Extract one factual lore record from the supplied passage. Follow the requested field labels exactly. Never continue the story."),320,0.3,false);
+    println!(
+        "SELECTION parsed {:?}",
+        parse_lore_reply(&selection.text, &story)
+    );
+    let selected = parse_lore_reply(&selection.text, &story);
+    let selection_result = apply_lore_suggestion(&mut story, &selected);
+    let snapshot = serde_json::to_string(&story.lore).unwrap();
+    let _ = apply_lore_suggestion(&mut story, &selected);
+    println!(
+        "SELECTION saved={selection_result:?} count={}",
+        story.lore.len()
+    );
+    assert_eq!(snapshot, serde_json::to_string(&story.lore).unwrap());
+    let before = story.lore.first().cloned().expect("lore entry");
+    story.chapters[0].body="Silberfink zeigte den anderen ihre neue silberne Taschenuhr. Auf dem Deckel stand die Gravur Komet 47. Seit dem Unfall nannte die Mannschaft sie auch Uhrenfuchs.".into();
+    story.chapters[0].summary.clear();
+    let update=chat(&story,"Aktualisiere den bestehenden Lorebook-Eintrag für Silberfink mit den neuen Fakten aus dem Kapitel. Ergänze den neuen Spitznamen als Alias und die Gravur als Trigger.");
+    println!("UPDATE {:?}", update.action);
+    let mut updated = false;
+    if let Some(AssistantAction::Lore(item)) = update.action {
+        updated = matches!(apply_lore_suggestion(&mut story, &item), Some((_, false)));
+        let saved = serde_json::to_string(&story.lore).unwrap();
+        let _ = apply_lore_suggestion(&mut story, &item);
+        assert_eq!(serde_json::to_string(&story.lore).unwrap(), saved);
+    }
+    println!("FINAL {}", serde_json::to_string(&story.lore).unwrap());
+    assert!(matches!(selection_result, Some((_, false))));
+    assert!(creation_ok && updated && complete && !reply.truncated);
+    assert_eq!(story.lore.len(), 1);
+    let entry = &story.lore[0];
+    assert_eq!(entry.key, before.key);
+    assert!(entry.description.starts_with(&before.description));
+    assert!(
+        entry.description.contains("47")
+            && entry.aliases.contains("Silberfink")
+            && entry.aliases.contains("Uhrenfuchs")
+    );
+    assert!(entry.triggers.contains("47") && !before.triggers.is_empty());
+    assert_eq!(entry.category, "Character");
+    assert!(!entry.aliases.contains("Messingschlüssel") && !entry.aliases.contains("Halstuch"));
+    assert!(!entry.description.contains("wegen ihres roten Halstuchs"));
+    assert!(parts.iter().all(|p| german_prose(p)));
+    assert!(
+        german_prose(&merged)
+            && merged.contains("Silberfink")
+            && merged.contains("03:40")
+            && merged.contains("Nordwehr")
+    );
+    let lower = merged.to_lowercase();
+    assert!(lower.contains("sonnenaufgang") || lower.contains("sonne auf"));
+    assert!(
+        has_unresolved(&merged)
+            && (lower.contains("wer ") || lower.contains("täter") || lower.contains("urheber"))
+            && lower.contains("seil")
+    );
+    if long {
+        assert!(merged.contains("8452"));
+    }
+    assert!(merged.contains("731") && merged.contains("Oskar") && merged.contains("Jule"));
+}
+
+/// Real KoboldCpp response replayed offline through the save path.
+#[test]
+fn replay_decorated_lan_target_must_not_duplicate() {
+    let mut story = Library::sample().stories.remove(0);
+    story.lore.clear();
+    let first=parse_lore_reply("TARGET: Jule Fenn\nCATEGORY: Character\nALIASES: Silberfink\nTRIGGERS: Messingschlüssel, rotes Halstuch\nMISSING: körperliche Beschreibung, Alter\nTEXT: Schleusenwärterin am Nordwehr. Trägt ein rotes Halstuch als Erkennungszeichen. Bewahrt den Messingschlüssel in ihrer linken Stiefeltasche auf.",&story);
+    assert_eq!(
+        apply_lore_suggestion(&mut story, &first),
+        Some(("Jule Fenn".into(), true))
+    );
+    let item=parse_lore_reply("TARGET: Jule Fenn [Character]\nNAME: \nCATEGORY: \nALIASES: \nTRIGGERS: \nTEXT: Jule Fenn übernimmt am 17. Oktober die Nachtwache am Nordwehr. Die Mannschaft nennt sie nur Silberfink. Ihr Erkennungszeichen ist ein rotes Halstuch. Sie bewahrt den Messingschlüssel in ihrer linken Stiefeltasche auf.",&story);
+    for _ in 0..2 {
+        let result = apply_lore_suggestion(&mut story, &item);
+        println!("save={result:?} count={}", story.lore.len());
+    }
+    assert_eq!(story.lore.len(), 1);
+}

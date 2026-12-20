@@ -1,6 +1,6 @@
 ﻿# Fenstead — Story Studio
 
-![Version](https://img.shields.io/badge/version-0.5.0-blue)
+![Version](https://img.shields.io/badge/version-0.5.1-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
@@ -11,10 +11,10 @@ native Rust application (egui/eframe) for Windows.
 
 ![Fenstead — the title menu](app/shots/rework/01-title-1440x900.png)
 
-> **Transparency:** Fenstead is a joint human–AI project. The idea, design,
-> requirements and sign-off come from **truekry**; the code, tests and
-> documentation were written by **DeepSeek V4.1 Flash** in OpenCode. That
-> openness is part of the project — the full source is right here.
+> **Transparency** — **truekry** directs the project and makes the design,
+> requirements and sign-off decisions. **DeepSeek V4.1 Flash** wrote the original
+> code, tests and documentation in OpenCode. **OpenAI Codex** assisted with
+> bug checks, chapter summaries, the lorebook and tests for 0.5.1.
 
 ## What Fenstead is
 
@@ -46,8 +46,7 @@ Fenstead needs no account and no cloud. It talks to any OpenAI-compatible API �
 a local model on your home network as well as a remote service. With no endpoint
 configured, a demo writer steps in so you can try everything.
 
-**Status:** version 0.5.0 — an early but usable release. The library and all
-features are in place, and changes are saved automatically.
+**Version 0.5.1** saves changes automatically. [Deutsche Anleitung](README.de.md)
 
 ### Why the name changed
 
@@ -55,6 +54,30 @@ The app used to be called **Folio**. That name was already taken by other
 programs and websites, so it was changed to **Fenstead** to avoid shipping under
 a name that was already in use. The rename also covers the executable, the data
 folder and the exports; an existing Folio library is migrated on first start.
+
+## What is new in 0.5.1
+
+- **Lorebook duplicates.** Fenstead checks names and aliases when it reads a
+  suggestion and again when you accept it. A unique match can correct a mistaken
+  NEW label. Ambiguous names, conflicting aliases and invented names that
+  collide with existing entries need review. The matcher recognizes category
+  labels copied into names, such as `[Character]`. Existing duplicates stay untouched.
+- **Lorebook fields.** Both the assistant and the passage dialog preserve
+  existing facts, aliases, triggers, category and pinning. Repeated facts and
+  list items are skipped. The parser accepts common German field labels.
+  The passage dialog sends the full selection. Chat uses the available context
+  for the open chapter and marks partial excerpts.
+- **Chapter memory.** The default target is 200 words per block. The merged
+  summary has a 150-word floor and a 10% ceiling, with the floor taking
+  precedence for short chapters. Explicit settings remain in effect. Earlier
+  chapters and block summaries receive more space on larger local models.
+  The default prompt asks for the source language. When combining blocks,
+  Fenstead highlights sentences about aliases, conditions and open questions.
+- **Request limits.** The budget counts the actual system message, conversation
+  and reply, with a safety margin for larger windows. Extreme unpunctuated
+  passages are split. Truncated summaries are retried. If the merge fails,
+  Fenstead keeps the completed block summaries. The chapter planner now uses
+  the correct chapter number.
 
 ## What is new in 0.5.0
 
@@ -87,7 +110,7 @@ start.
   text there. The overwrite question closes when answered. Every block of a long
   chapter is read, later blocks see the earlier summaries so names do not turn
   into “the woman”, and the final text uses a factual record-keeper voice. The
-  whole-chapter length is a range: at least 150 words, at most 5 % of the
+  default block target was 90 words. The whole-chapter length was a range of at least 150 words, at most 5 % of the
   chapter by default, both configurable.
 - **About in Settings.** Clicking the version at the foot of the Write sidebar
   opens **Settings → About** with the build time, MIT license and the GitHub link.
@@ -121,7 +144,10 @@ start.
   progress and a Stop button, then keeps the finished text.
 - **Lorebook that keeps the story straight.** Categories, aliases, trigger
   words and pinning. Mentioned or pinned entries travel with every request, so
-  the AI stops contradicting the book.
+  the AI can follow established facts. Fenstead checks proposed names and aliases
+  against the current lorebook before saving. A unique match can update an entry
+  even if the model suggested a new one. Conflicting matches need review.
+  Updates add facts, aliases and trigger words while keeping existing values.
 - **Lore on the page.** The **Lore** button in the type bar underlines every
   lorebook name, alias and trigger word with a green dotted line. Right-click
   one and choose **Lorebook** to open the matching entry.
@@ -191,7 +217,7 @@ trying things out and for screenshots.
 
 The Windows build is published on the
 [Releases page](https://github.com/truekry/Fenstead/releases/latest). It is a
-single portable executable — `fenstead.exe` — double-click, no installation. The
+single portable executable — `Fenstead-0.5.1.exe` — double-click, no installation. The
 file is not code-signed, so Windows SmartScreen may ask once on first start.
 
 ## Building from source
@@ -218,18 +244,18 @@ cd app
 cargo test
 ```
 
-The normal run stays offline. Some integration tests are marked `#[ignore]` and
-need a real OpenAI-compatible endpoint; point them at your own endpoint with
-`FOLIO_LAN_URL` and include the ignored tests:
+The default suite runs 394 offline tests. Another 16 tests are opt-in.
+To test chapter memory and lorebook updates with two synthetic German
+chapters, use a local OpenAI-compatible endpoint reporting at least 32,768
+tokens of context. The following command runs only these two live tests.
 
 ```bash
-FOLIO_LAN_URL=http://localhost:1234/v1 cargo test -- --include-ignored --test-threads=1
+FOLIO_LAN_URL=http://localhost:1234/v1 cargo test ai::tests::lan::german_lan_ -- --ignored --test-threads=1
 ```
 
 `FOLIO_LAN_MODEL` and `FOLIO_LAN_API_KEY` are optional; without a model name the
 endpoint's loaded model answers. On Windows PowerShell, set the variable first
-with `$env:FOLIO_LAN_URL="http://localhost:1234/v1"`. The tests use the built-in
-sample story and need a model that follows instructions.
+with `$env:FOLIO_LAN_URL="http://localhost:1234/v1"`. Results can vary by model and sampling settings.
 
 The offline suite covers the SSE stream including cancellation and
 continuation, the draft lifecycle, prompt composition, lorebook matching,
@@ -359,6 +385,9 @@ Fenstead is an example of how far human direction and AI code can come together
   the author in OpenCode. That includes the move from one large file to today's
   module layout, the GUI rework, the bug hunts with regression tests, the
   block-wise summaries and the split storage with story keys.
+- **OpenAI Codex** — AI assistance for 0.5.1 with bug investigation, chapter
+  summaries and context budgeting, lorebook field handling and duplicate
+  prevention, and regression tests.
 
 The source is deliberately not hidden as “generated by an AI”: the modules are
 commented, the tests are readable, and anyone who wants to work on this should

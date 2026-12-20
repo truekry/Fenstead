@@ -134,6 +134,11 @@ pub fn asks_for_action(ask: &str) -> bool {
                     | "profile"
                     | "description"
                     | "describe"
+                    | "lorebuch"
+                    | "ergänze"
+                    | "aktualisiere"
+                    | "bearbeite"
+                    | "erstelle"
                     | "anlegen"
                     | "anlage"
                     | "eintrag"
@@ -196,7 +201,12 @@ pub fn parse_assistant_reply(reply: &str, story: &Story, ask: &str) -> Assistant
             FolioBlock::Summary => actions.push(AssistantAction::Summary),
             FolioBlock::Lore => {
                 let suggestion = parse_lore_reply(&inner, story);
-                if suggestion.text.trim().is_empty() {
+                if !suggestion.well_formed
+                    || suggestion.name.is_empty()
+                    || (suggestion.text.trim().is_empty()
+                        && (suggestion.target.is_none()
+                            || (suggestion.aliases.is_empty() && suggestion.triggers.is_empty())))
+                {
                     unreadable = true;
                 } else {
                     actions.push(AssistantAction::Lore(suggestion));
@@ -204,7 +214,10 @@ pub fn parse_assistant_reply(reply: &str, story: &Story, ask: &str) -> Assistant
             }
             FolioBlock::Invent => {
                 let suggestion = parse_invented_reply(&inner, story);
-                if suggestion.text.trim().is_empty() || suggestion.name.trim().is_empty() {
+                if !suggestion.well_formed
+                    || suggestion.text.trim().is_empty()
+                    || suggestion.name.trim().is_empty()
+                {
                     unreadable = true;
                 } else {
                     actions.push(AssistantAction::Invent(suggestion));
@@ -222,7 +235,7 @@ pub fn parse_assistant_reply(reply: &str, story: &Story, ask: &str) -> Assistant
         .trim()
         .to_string();
     if unreadable {
-        let note = "The assistant's proposal could not be read. Retry?";
+        let note = "The assistant's proposal could not be read or matched safely. Check the name and aliases, then retry.";
         if prose.is_empty() {
             prose = note.to_string();
         } else if !prose.contains(note) {
@@ -701,5 +714,39 @@ mod tests {
         ] {
             assert!(!asks_for_action(ask), "{ask}");
         }
+    }
+}
+
+#[cfg(test)]
+mod lore_round_trip {
+    use super::*;
+    use crate::model::Library;
+
+    #[test]
+    fn repeated_new_blocks_for_an_existing_alias_update_only_once() {
+        let mut library = Library::sample();
+        let story = &mut library.stories[0];
+        let count = story.lore.len();
+        story.lore[0].aliases = "Nachtfalter".into();
+        let block="[[FOLIO:LORE]]\nTARGET: NEW\nNAME: Nachtfalter\nALIASES: Nox, NOX\nTRIGGERS: Leuchtturm\nTEXT: Trägt eine Taschenuhr.\n[[/FOLIO]]\n";
+        let reply = parse_assistant_reply(
+            &block.repeat(2),
+            story,
+            "Aktualisiere Nachtfalter im Lorebook.",
+        );
+        let Some(AssistantAction::Lore(item)) = reply.action else {
+            panic!("missing proposal")
+        };
+        assert_eq!(item.target.as_ref(), Some(&story.lore[0].key));
+        for _ in 0..2 {
+            assert!(matches!(
+                apply_lore_suggestion(story, &item),
+                Some((_, false))
+            ));
+        }
+        assert_eq!(story.lore.len(), count);
+        assert_eq!(story.lore[0].aliases, "Nachtfalter, Nox");
+        assert_eq!(story.lore[0].description.matches("Taschenuhr").count(), 1);
+        assert_eq!(story.lore[0].triggers.matches("Leuchtturm").count(), 1);
     }
 }

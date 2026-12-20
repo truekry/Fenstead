@@ -292,20 +292,6 @@ impl FolioApp {
                         });
                     });
                     ui.add_space(6.0);
-                    field_label(ui, "Also known as (comma-separated)");
-                    ui.add(
-                        TextEdit::singleline(&mut draft.aliases)
-                            .font(FontId::proportional(12.0))
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.add_space(6.0);
-                    field_label(ui, "Trigger words (comma-separated)");
-                    ui.add(
-                        TextEdit::singleline(&mut draft.triggers)
-                            .font(FontId::proportional(12.0))
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.add_space(6.0);
                     field_label(ui, "Description");
                     ui.add(
                         TextEdit::multiline(&mut draft.text)
@@ -316,6 +302,21 @@ impl FolioApp {
                     ui.add_space(5.0);
                     ui.checkbox(&mut draft.pinned, "Always include in the AI context");
                 }
+                ui.add_space(6.0);
+                field_label(ui, "Also known as (comma-separated)");
+                ui.add(
+                    TextEdit::singleline(&mut draft.aliases)
+                        .font(FontId::proportional(12.0))
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(6.0);
+                field_label(ui, "Trigger words (comma-separated)");
+                ui.add(
+                    TextEdit::singleline(&mut draft.triggers)
+                        .font(FontId::proportional(12.0))
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(6.0);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if primary(
@@ -340,55 +341,44 @@ impl FolioApp {
         }
 
         if save {
-            let text = draft.text.trim().to_string();
-            if text.is_empty() {
-                self.notify("Nothing to save — the text is empty.", true);
-                self.lore_proposal = Some(draft);
-                return;
-            }
-            if let Some(id) = draft.target.clone() {
-                let mut saved = None;
-                if let Some(story) = self.library.story_mut(&draft.story_id) {
-                    if let Some(entry) = story.lore.iter_mut().find(|entry| entry.key == id) {
-                        entry.description = append_lore(&entry.description, &text);
-                        saved = Some(entry.name.clone());
+            let name = current
+                .as_ref()
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| draft.name.trim().to_owned());
+            let suggestion = ai::LoreSuggestion {
+                target: draft.target.clone(),
+                target_name: name.clone(),
+                name,
+                category: draft.category.clone(),
+                aliases: draft.aliases.clone(),
+                triggers: draft.triggers.clone(),
+                text: draft.text.clone(),
+                missing: String::new(),
+                invented: false,
+                well_formed: true,
+            };
+            let result = self.library.story_mut(&draft.story_id).and_then(|story| {
+                let outcome = ai::apply_lore_suggestion(story, &suggestion)?;
+                if outcome.1 {
+                    if let Some(entry) = story.lore.last_mut() {
+                        entry.pinned = draft.pinned;
                     }
                 }
-                if let Some(name) = saved {
-                    self.mark_dirty();
-                    self.notify(format!("Added the facts to “{name}”."), false);
-                } else {
-                    self.notify("That entry is gone. Pick another target.", true);
-                    self.lore_proposal = Some(draft);
-                }
-            } else {
-                let name = draft.name.trim().to_string();
-                if name.is_empty() {
-                    self.notify("Give the new entry a name first.", true);
-                    self.lore_proposal = Some(draft);
-                    return;
-                }
-                let (story_key, number) = self
-                    .library
-                    .story(&draft.story_id)
-                    .map(|story| (story.key.clone(), story.next_lore.max(1)))
-                    .unwrap_or_default();
-                let key = crate::model::lore_key(&story_key, number);
-                if let Some(story) = self.library.story_mut(&draft.story_id) {
-                    story.lore.push(LoreEntry {
-                        key,
-                        name: name.clone(),
-                        category: draft.category.clone(),
-                        aliases: draft.aliases.trim().to_string(),
-                        triggers: draft.triggers.trim().to_string(),
-                        description: text,
-                        pinned: draft.pinned,
-                        invented: false,
-                    });
-                    story.next_lore = number.saturating_add(1);
-                }
+                Some(outcome)
+            });
+            if let Some((name, created)) = result {
                 self.mark_dirty();
-                self.notify(format!("Created the lore entry “{name}”."), false);
+                self.notify(
+                    if created {
+                        format!("Created the lore entry “{name}”.")
+                    } else {
+                        format!("Updated “{name}”.")
+                    },
+                    false,
+                );
+            } else {
+                self.notify("Check the entry, name, aliases and facts. For an existing name select its entry.",true);
+                self.lore_proposal = Some(draft);
             }
         } else if open {
             self.lore_proposal = Some(draft);

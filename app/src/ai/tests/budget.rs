@@ -9,7 +9,7 @@ fn a_full_context_leaves_no_room_for_a_reply() {
         max_tokens: 700,
         ..Default::default()
     };
-    let long = "word ".repeat(3000);
+    let long = "word ".repeat(2200);
     assert!(reply_budget(&settings, &long, &[], "", settings.max_tokens).is_err());
 
     // A reply that would not fit is trimmed to what remains.
@@ -70,9 +70,9 @@ fn a_zero_word_target_asks_for_the_whole_window() {
 
 #[test]
 fn a_length_target_decides_how_much_room_the_reply_gets() {
-    // Roughly two tokens per word, plus room to finish the sentence.
-    assert_eq!(target_reply_tokens(90), 280);
-    assert_eq!(target_reply_tokens(240), 580);
+    // Roughly three tokens per word, plus room to finish the sentence.
+    assert_eq!(target_reply_tokens(90), 370);
+    assert_eq!(target_reply_tokens(240), 820);
     // A request without a target keeps the usual reply limit.
     let settings = AiSettings::default();
     assert_eq!(settings.max_tokens, 700);
@@ -101,4 +101,20 @@ fn a_tight_request_is_marked_at_the_fill_line() {
     assert!(!size_is_tight(50, 100));
     assert!(size_is_tight(85, 100));
     assert!(size_is_tight(90, 100));
+}
+
+#[test]
+fn merge_budget_counts_the_real_system_and_reserves_output() {
+    let prompt = summary_merge_prompt(&"Mira. ".repeat(12000), 150, 3000);
+    let messages = messages_for(&prompt, &[], "", Some(SUMMARY_SYSTEM_PROMPT));
+    let mut settings = AiSettings {
+        context_limit: 32768,
+        ..Default::default()
+    };
+    let wanted = target_reply_tokens(3000);
+    assert!(message_budget(&settings, &messages, wanted).unwrap() < wanted);
+    settings.context_limit = 131072;
+    assert_eq!(message_budget(&settings, &messages, wanted), Ok(wanted));
+    let bigger = messages_for(&prompt, &[], "", Some(&"X".repeat(12000)));
+    assert!(message_room(&settings, &bigger) < message_room(&settings, &messages));
 }

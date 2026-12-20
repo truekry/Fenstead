@@ -335,7 +335,7 @@ impl FolioApp {
                         self.mark_dirty();
                         self.notify(format!("“{name}” in the lorebook was updated."), false);
                     }
-                    None => self.notify("The proposal had no entry name or no usable text.", true),
+                    None => self.notify("Check the entry name, aliases and facts. The target may have changed or another entry may match.", true),
                 }
             }
             ai::AssistantAction::Invent(suggestion) => {
@@ -355,9 +355,10 @@ impl FolioApp {
                         self.mark_dirty();
                         self.notify(format!("Invented facts were added to “{name}”."), false);
                     }
-                    None => {
-                        self.notify("The invented proposal had no name or no usable text.", true)
-                    }
+                    None => self.notify(
+                        "Check the proposed name and aliases for conflicts, and verify the facts.",
+                        true,
+                    ),
                 }
             }
         }
@@ -419,7 +420,7 @@ impl FolioApp {
             prompt,
             Vec::new(),
             String::new(),
-            None,
+            Some("Extract one factual lore record from the supplied passage. Follow the requested field labels exactly. Never continue the story.".into()),
             320,
             false,
         );
@@ -436,7 +437,10 @@ impl FolioApp {
     }
 
     pub(crate) fn open_lore_proposal(&mut self, story_id: String, suggestion: ai::LoreSuggestion) {
-        if suggestion.text.trim().is_empty() {
+        if suggestion.text.trim().is_empty()
+            && (suggestion.target.is_none()
+                || (suggestion.aliases.is_empty() && suggestion.triggers.is_empty()))
+        {
             self.notify("The lorebook pass came back with no text to save.", true);
             return;
         }

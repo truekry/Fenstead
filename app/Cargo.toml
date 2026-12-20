@@ -1,6 +1,6 @@
 ﻿[package]
 name = "fenstead"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 authors = ["truekry", "DeepSeek V4.1 Flash"]
 license = "MIT"

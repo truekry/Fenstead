@@ -32,7 +32,7 @@ pub(crate) fn ends_sentence(text: &str) -> bool {
     match text.trim_end().chars().last() {
         Some(ch) => matches!(
             ch,
-            '.' | '!' | '?' | '…' | '"' | '\'' | '”' | '’' | '»' | ')' | ']'
+            '.' | '!' | '?' | '…' | '"' | '\'' | '”' | '’' | '»' | '«' | '“' | '‘' | ')' | ']'
         ),
         None => false,
     }

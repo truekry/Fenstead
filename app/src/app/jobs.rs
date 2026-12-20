@@ -519,6 +519,11 @@ pub(crate) fn start_stream(
             )
         };
         let event = match result {
+            Ok(reply)
+                if reply.truncated && system.as_deref() == Some(ai::SUMMARY_SYSTEM_PROMPT) =>
+            {
+                StreamEvent::Failed("The summary reached the response limit.".into())
+            }
             Ok(reply) => StreamEvent::Done {
                 truncated: reply.truncated,
             },

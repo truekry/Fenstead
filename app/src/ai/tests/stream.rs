@@ -207,7 +207,7 @@ fn a_cut_stream_is_continued_without_repeating_the_seam() {
 
     let requests = worker.join().expect("mock server finished");
     assert_eq!(requests.len(), 2, "the cut stream must be continued once");
-    assert_eq!(requests[0]["max_tokens"], 280);
+    assert_eq!(requests[0]["max_tokens"], 370);
     let messages = requests[1]["messages"].as_array().expect("messages");
     let last = messages.last().expect("last message");
     assert!(
@@ -359,7 +359,7 @@ fn an_error_frame_keeps_the_text_that_arrived() {
 #[test]
 fn a_local_endpoint_is_asked_not_to_think() {
     let local = AiSettings {
-        base_url: "192.168.178.22:5001/v1".to_string(),
+        base_url: "192.168.10.20:5001/v1".to_string(),
         ..Default::default()
     };
     let body = chat_body(&local, &[], 128, true);

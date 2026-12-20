@@ -330,9 +330,12 @@ pub fn stream_with_target(
         return Err("No endpoint is configured.".to_string());
     }
     let wanted = reply_token_wish(settings, target_words);
-    let mut room = reply_room(settings, prompt, history, memory);
-    let mut cap = reply_budget(settings, prompt, history, memory, wanted)?;
     let mut messages = messages_for(prompt, history, memory, system);
+    let mut room = message_room(settings, &messages);
+    let mut cap = message_budget(settings, &messages, wanted)?;
+    if system == Some(SUMMARY_SYSTEM_PROMPT) && target_words > 0 && cap < wanted {
+        return Err("Not enough context for the complete summary reply.".into());
+    }
     let mut text = String::new();
     let mut rounds = 0;
     loop {
@@ -353,8 +356,10 @@ pub fn stream_with_target(
             }
             text.push_str(&suffix);
         }
-        let unfinished =
-            reply.truncated || (target_words > 0 && rounds == 1 && !ends_sentence(&text));
+        let unfinished = reply.truncated
+            || (target_words > 0
+                && (rounds == 1 || system == Some(SUMMARY_SYSTEM_PROMPT))
+                && !ends_sentence(&text));
         if cancel.load(Ordering::Relaxed) {
             return Ok(Reply {
                 text,

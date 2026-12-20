@@ -2,10 +2,9 @@
 
 use super::*;
 
-/// Four characters per token is a rough but serviceable estimate for English
-/// and German prose. Used only to keep a request inside the server's window.
+/// Estimate prose from UTF-8 bytes so multilingual text gets more room.
 pub(crate) fn estimated_tokens(text: &str) -> usize {
-    text.chars().count() / 4 + 16
+    text.len().div_ceil(3) + 16
 }
 
 /// The share of the context window a request may fill before the conversation
@@ -26,7 +25,7 @@ pub fn history_budget(settings: &AiSettings, prompt: &str) -> usize {
 pub(crate) fn history_tokens(history: &[ChatMessage]) -> usize {
     history
         .iter()
-        .map(|message| message.text.chars().count() / 4 + 8)
+        .map(|message| estimated_tokens(&message.text))
         .sum()
 }
 
@@ -46,11 +45,11 @@ pub(crate) fn size_is_tight(tokens: usize, window: usize) -> bool {
     window > 0 && tokens * 100 / window >= CONTEXT_FILL_PERCENT
 }
 
-/// How many reply tokens a word target needs. Two tokens per word is generous
+/// How many reply tokens a word target needs. Three tokens per word is generous
 /// for English prose; the extra hundred is room to finish the last sentence
 /// without letting the reply run to several times the target.
 pub(crate) fn target_reply_tokens(words: u32) -> u32 {
-    words.saturating_mul(2).saturating_add(100)
+    words.saturating_mul(3).saturating_add(100)
 }
 
 /// How many reply tokens to ask for. A word target turns into a token wish;
@@ -85,25 +84,33 @@ pub(crate) fn prompt_tokens(prompt: &str, history: &[ChatMessage], memory: &str)
         + estimated_tokens(prompt)
 }
 
-/// What the reported context window leaves for the reply, or `None` when the
-/// endpoint did not report one.
-pub(crate) fn reply_room(
-    settings: &AiSettings,
-    prompt: &str,
-    history: &[ChatMessage],
-    memory: &str,
-) -> Option<usize> {
-    (settings.context_limit > 0).then(|| {
+/// What the reported context window leaves for the reply, or `None` for an unknown window.
+pub(crate) fn message_room(settings: &AiSettings, messages: &[Value]) -> Option<usize> {
+    if settings.context_limit == 0 {
+        return None;
+    }
+    let used: usize = messages
+        .iter()
+        .map(|m| estimated_tokens(m["content"].as_str().unwrap_or_default()))
+        .sum();
+    let reserve = if settings.context_limit >= 8192 {
+        settings.context_limit / 10
+    } else {
+        0
+    };
+    Some(
         settings
             .context_limit
-            .saturating_sub(prompt_tokens(prompt, history, memory))
-    })
+            .saturating_sub(reserve)
+            .saturating_sub(used),
+    )
 }
 
 /// How many reply tokens fit next to this prompt and conversation. A server
 /// that reported its context window gets a reply shortened so everything stays
 /// inside it; a request that cannot fit at all is stopped with a useful
 /// message instead of a server-side truncation.
+#[cfg(test)]
 pub(crate) fn reply_budget(
     settings: &AiSettings,
     prompt: &str,
@@ -114,8 +121,21 @@ pub(crate) fn reply_budget(
     if settings.context_limit == 0 {
         return Ok(wanted);
     }
-    let used = prompt_tokens(prompt, history, memory);
-    let room = settings.context_limit.saturating_sub(used);
+    message_budget(
+        settings,
+        &messages_for(prompt, history, memory, None),
+        wanted,
+    )
+}
+pub(crate) fn message_budget(
+    settings: &AiSettings,
+    messages: &[Value],
+    wanted: u32,
+) -> Result<u32, String> {
+    let Some(room) = message_room(settings, messages) else {
+        return Ok(wanted);
+    };
+    let used = settings.context_limit - room;
     if room < 64 {
         return Err(format!(
             "This request needs about {used} tokens, but the endpoint's context window holds {} tokens. Shorten the chapter or lower the summary window.",

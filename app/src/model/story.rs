@@ -469,7 +469,7 @@ impl Story {
     /// Everything older than the recent window, folded into one block so a long
     /// book does not send twenty summaries where a paragraph will do. Every
     /// chapter keeps a share of the budget, so none of them disappears.
-    pub fn story_so_far(&self, position: usize, window: usize) -> String {
+    pub fn story_so_far(&self, position: usize, window: usize, budget: usize) -> String {
         let end = self.recent_start(position, window);
         let summaries: Vec<&Chapter> = self.chapters[..end]
             .iter()
@@ -478,10 +478,10 @@ impl Story {
         if summaries.is_empty() {
             return String::new();
         }
-        let share = (1200 / summaries.len()).clamp(90, 280);
+        let share = (budget / summaries.len()).saturating_sub(1);
         summaries
             .iter()
-            .map(|chapter| clip(chapter.summary.trim(), share))
+            .map(|chapter| memory_excerpt(chapter.summary.trim(), share))
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -512,6 +512,21 @@ impl Story {
 }
 
 /// Shorten to at most `max` characters, ending on a word boundary if it can.
+pub(crate) fn memory_excerpt(text: &str, bytes: usize) -> String {
+    if text.len() <= bytes {
+        return text.to_owned();
+    }
+    if bytes < 7 {
+        return String::new();
+    }
+    let half = (bytes - 3) / 2;
+    format!(
+        "{}…{}",
+        &text[..text.floor_char_boundary(half)],
+        &text[text.ceil_char_boundary(text.len() - half)..]
+    )
+}
+
 pub(crate) fn clip(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {

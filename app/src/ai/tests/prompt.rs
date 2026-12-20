@@ -213,15 +213,15 @@ fn the_summary_asks_for_a_length_and_a_finished_sentence() {
     let chapter = &story.chapters[2];
     let settings = AiSettings::default();
     let prompt = single_summary(story, chapter, &settings);
-    assert!(prompt.contains("at most 90 words"), "{prompt}");
-    assert!(prompt.contains("Do not exceed 90"), "{prompt}");
+    assert!(prompt.contains("at most 200 words"), "{prompt}");
+    assert!(prompt.contains("Do not exceed 200"), "{prompt}");
 
     // The author may want a longer summary; the number follows.
     let mut longer = AiSettings::default();
     longer.prompts.summary.words = Some(140);
     let prompt = single_summary(story, chapter, &longer);
     assert!(prompt.contains("at most 140 words"), "{prompt}");
-    assert!(!prompt.contains("at most 90 words"));
+    assert!(!prompt.contains("at most 200 words"));
 
     // Zero takes the length request out entirely.
     let mut no_target = AiSettings::default();
@@ -957,7 +957,7 @@ fn the_assistant_reads_more_of_the_chapter_than_a_draft() {
         context_limit: 200_000,
         ..Default::default()
     };
-    assert_eq!(chapter_excerpt_chars(Action::Brainstorm, &huge), 24_000);
+    assert_eq!(chapter_excerpt_chars(Action::Brainstorm, &huge), 300_000);
 }
 
 #[test]
@@ -1052,4 +1052,29 @@ fn only_switched_on_banned_phrases_reach_a_prose_prompt() {
     };
     let prose = chat_prompt(story, chapter, Action::Continue, "", "", &off);
     assert!(!prose.contains("BANNED PHRASES"), "{prose}");
+}
+
+#[test]
+fn lore_sources_keep_facts_beyond_the_old_limits() {
+    let mut library = Library::sample();
+    let story = &mut library.stories[0];
+    story.chapters[0].body = format!("START_MARK {} END_MARK", "Wald ".repeat(6000));
+    let chapter = &story.chapters[0];
+    let settings = AiSettings {
+        context_limit: 32768,
+        ..Default::default()
+    };
+    let chat = chat_prompt(
+        story,
+        chapter,
+        Action::Brainstorm,
+        "Update lore entries",
+        "",
+        &settings,
+    );
+    let pass = lore_prompt(story, &chapter.body);
+    for prompt in [chat, pass] {
+        assert!(prompt.contains("START_MARK") && prompt.contains("END_MARK"));
+        assert!(prompt.contains("TRIGGERS:"));
+    }
 }

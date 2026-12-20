@@ -32,8 +32,20 @@ fn context_blocks(story: &Story, settings: &AiSettings) -> (String, String) {
     // before it, or the empty chapter would push a summary out.
     let position = story.chapters.len().saturating_sub(1);
     (
-        story_so_far_block(story, position, settings.summary_window).unwrap_or_default(),
-        recent_chapters_block(story, position, settings.summary_window).unwrap_or_default(),
+        story_so_far_block(
+            story,
+            position,
+            settings.recent_window(),
+            settings.context_limit,
+        )
+        .unwrap_or_default(),
+        recent_chapters_block(
+            story,
+            position,
+            settings.recent_window(),
+            settings.context_limit,
+        )
+        .unwrap_or_default(),
     )
 }
 
@@ -106,7 +118,8 @@ pub fn plan_prompt(
     let title = title_hint.map(str::trim).filter(|title| !title.is_empty());
     let lore_text = format!("{} {}", title.unwrap_or(""), steering);
     let lore = lorebook_for(story, &lore_text).unwrap_or_default();
-    let number = story.chapters.len() + 1;
+    // The new chapter is inserted before planning starts.
+    let number = story.chapters.len().max(1);
 
     let mut rest = String::new();
     if let Some(title) = title {
@@ -516,6 +529,10 @@ mod tests {
         let story = &library.stories[0];
         let settings = AiSettings::default();
         let given = plan_prompt(story, &settings, Some("The Salt Road"), 1200, 1, "");
+        assert!(
+            given.contains(&format!("Plan chapter {} of", story.chapters.len())),
+            "{given}"
+        );
         assert!(given.contains("CHAPTER TITLE: The Salt Road"), "{given}");
         assert!(!given.contains("\"TITLE: <title>\""), "{given}");
         let empty = plan_prompt(story, &settings, Some("   "), 1200, 1, "");
