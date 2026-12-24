@@ -1,433 +1,243 @@
-# Fenstead – Story Studio
+<p align="center">
+  <img src="app/assets/icon.png" width="72" alt="">
+</p>
 
-[English documentation](README.md)
+<h1 align="center">Fenstead</h1>
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
-![Plattform](https://img.shields.io/badge/platform-Windows-lightgrey)
-![Lizenz](https://img.shields.io/badge/license-MIT-green)
-![Rust](https://img.shields.io/badge/Rust-2021-orange)
+<p align="center">
+  Ein ruhiges Desktop-Studio zum Schreiben von Geschichten mit einem KI-Partner.<br>
+  Natives Rust mit egui/eframe für Windows.<br>
+  <strong>Entwürfe unter deiner Kontrolle · Lokale Bibliothek · Keine Telemetrie</strong>
+</p>
 
-**Ein ruhiges Desktop-Studio zum Schreiben von Geschichten mit einem KI-Partner.**
-Bibliothek, Kapitel-Schreibtisch, Lorebook und ein Assistenten-Chat - als natives
-Rust-Programm (egui/eframe) für Windows.
+<p align="center">
+  <a href="https://github.com/truekry/Fenstead/releases/latest"><strong>Download für Windows x64</strong></a> ·
+  <a href="#schnellstart">Schnellstart</a> ·
+  <a href="#ki-partner-verbinden">KI-Partner</a> ·
+  <a href="#schreiben-mit-fenstead">Schreiben</a> ·
+  <a href="#export">Export</a> ·
+  <a href="https://github.com/truekry/Fenstead/issues">Problem melden</a> ·
+  <a href="README.md">English</a>
+</p>
 
-![Fenstead – Titelseite](app/shots/rework/01-title-1440x900.png)
+![Fensteads Bibliotheksseite](app/shots/rework/01-title-1440x900.png)
 
-> **Transparenz** – **truekry** leitet das Projekt und verantwortet Idee,
-> Design, Anforderungen und Abnahme. **DeepSeek V4.1 Flash** schrieb den
-> ursprünglichen Code, die Tests und die Dokumentation in OpenCode.
-> **OpenAI Codex** unterstützte bei der Fehlerprüfung, den Kapitelzusammenfassungen,
-> dem Lorebook und den Tests für 0.5.1.
+**Version 1.0.0** schärft die Oberfläche, festigt Speichern und Wiederherstellung und vollendet die Exportformatierung. Der geplante Funktionsumfang steht. Künftige Aktualisierungen konzentrieren sich auf bedeutende Fehler und von Nutzern gewünschte Funktionen.
 
 ## Was Fenstead ist
 
-In der Bibliothek wählst du eine Geschichte. Auf der Schreibseite liegen links
-die Kapitel, in der Mitte der Text und rechts der KI-Chat. Die KI liefert einen
-**Entwurf**, den du annehmen oder verwerfen kannst. Das Lorebook hat eine
-eigene Seite mit Karten im Format 3:2. Ein Klick öffnet den vollständigen
-Eintrag, ein Rechtsklick das Menü zum Anheften, Bearbeiten oder Löschen.
+Fenstead ist ein ruhiges Desktop-Studio zum Schreiben von Prosa mit einem KI-Partner. Deine Bibliothek ist die Startseite; von dort füllen vier Seiten das Fenster: **Write**, **Lorebook**, **Export** und **Settings**.
 
-Die App läuft ohne Konto und ohne Cloud. Sie spricht mit jeder
-OpenAI-kompatiblen API – einem lokalen Modell im Heimnetz genauso wie einem
-entfernten Dienst. Ohne eingerichteten Endpunkt schreibt ein Demo-Autor, damit
-sich alles ausprobieren lässt.
+- **Ein Schreibtisch für Prosa, kein Chatfenster.** Kapitel liegen in einer Bibliothek; die Seitenleiste listet Kapitel, in der Mitte steht das Manuskript, und KI-Antworten erscheinen als Entwürfe, die du annimmst oder verwirfst. **Continue**, **Generate chapter**, **Rewrite**, **Elaborate**, **Summarise**, **Proofread** und ein Assistent pro Kapitel sind eingebaut.
+- **Gedächtnis und Lore für das ganze Buch.** Jedes Kapitel bekommt eine Zusammenfassung; die neuesten Zusammenfassungen und ein Recap der älteren gehen mit jeder Anfrage mit. Ein Lorebook pro Geschichte mit Kategorien, Aliasen, Trigger-Wörtern und Pinning liefert festgelegte Fakten, und erwähnte Namen werden auf der Seite unterstrichen.
+- **Export unter deiner Kontrolle.** Ein PDF mit Cover, Titelseite, Inhaltsverzeichnis und Lesezeichen; Word `.docx`; EPUB; oder UTF-8-Textdateien pro Kapitel. Inline-Tags `[b]`, `[i]`, `[u]` und `[center]` werden in PDF, Word und EPUB formatiert und in der Textausgabe entfernt.
+- **Einstellungen und Erscheinungsbilder.** Die Looks White, Paper und Corpo, Cover als PNG oder JPEG, gesperrte Phrasen, bearbeitbare Prompts, Sampling-Regler und Erzähl-Einstellungen pro Geschichte: Perspektive, Stil, Zeitform, Inhaltseinstufung und Hausregeln.
+- **Lokal by design.** Kein Konto und keine Cloud. Fenstead spricht mit jeder OpenAI-kompatiblen API, lokal oder entfernt, und fällt ohne Endpunkt auf einen Demo-Autor zurück. Änderungen werden automatisch gespeichert, pro Bibliotheksordner läuft nur eine Instanz, der API-Key ist an diesen Rechner und dieses Konto gebunden, und es werden keine Telemetriedaten gesendet.
 
-**Version 1.0.0** speichert Änderungen automatisch.
+## Schnellstart
 
-### Warum der neue Name
+1. Lade **`Fenstead-1.0.0.exe`** von der [Release-Seite](https://github.com/truekry/Fenstead/releases/latest) herunter und doppelklicke die Datei. Sie ist eine einzelne portable Anwendung; eine Installation ist nicht nötig. Die Datei ist nicht signiert, Windows SmartScreen fragt beim ersten Start deshalb möglicherweise nach.
+2. Optional: Öffne **Settings → AI Settings** und verbinde einen Endpunkt – oder lass **Endpoint address** leer, um den eingebauten Demo-Autor auszuprobieren.
+3. Wähle auf der Bibliotheksseite **New story**, gib eine Prämisse ein und stelle die Erzählweise ein. Eine neue Geschichte beginnt ohne Kapitel.
+4. Schreibe das erste Kapitel oder wähle **Generate chapter**. KI-Text erscheint als Entwurf; erst **Accept** ändert das Manuskript. Auf der Seite **Export** schreibst du PDF, Word, EPUB oder einzelne Textdateien pro Kapitel.
 
-Die App hieß früher **Folio**. Dieser Name war bereits von anderen Programmen
-und Websites belegt, deshalb wurde sie in **Fenstead** umbenannt, um nicht unter
-einem bereits vergebenen Namen zu erscheinen. Die Umbenennung umfasst auch die
-EXE, den Datenordner und die Exporte; eine vorhandene Folio-Bibliothek wird beim
-ersten Start übernommen.
+**Voraussetzungen:** Windows x64. Für die ausführbare Datei sind weder ein Konto noch eine separate Laufzeitumgebung nötig. Bücher und Einstellungen werden automatisch unter `%APPDATA%\Fenstead` gespeichert; mit `FENSTEAD_DATA_DIR` wählst du einen anderen Ordner. [English guide](README.md).
 
-## Neu in 1.0.0
+## KI-Partner verbinden
 
-- **Lorebook.** Die Karten behalten beim Vergrößern und Verkleinern das Format
-  3:2. Lange Beschreibungen lassen sich im Editor scrollen, während Speichern
-  und Abbrechen sichtbar bleiben.
-- **KI-Texte.** Bei bekanntem Kontextfenster bekommen generierte Kapitelblöcke
-  ein eigenes Antwortbudget passend zum Wortziel. Für normale Schreibaufträge
-  bleibt das eingestellte Limit erhalten. Die Standardprompts geben genauer vor,
-  wie die KI Passagen erweitert, Verneinungen in Zusammenfassungen erhält und
-  bestehende Lorebook-Einträge um neue Fakten ergänzt.
-- **Speichern und Wiederherstellen.** Scheitert das Speichern beim Schließen,
-  kannst du weiterarbeiten oder ungesicherte Änderungen ausdrücklich verwerfen.
-  Vor dem Löschen eines Buchs sichert Fenstead eine Kopie im Papierkorb.
-  Beschädigte Papierkorbdateien bleiben als Sicherung erhalten.
-- **Schreiben.** Beim Rückgängigmachen einer Ersetzung oder Korrektur bleiben
-  nachträglich bearbeitete Kapitel erhalten. Nach einem Stopp kannst du den
-  empfangenen Entwurf prüfen. Fortschritt und Fehler gehören zum jeweiligen Kapitel.
-- **Export.** Lange Wörter bleiben innerhalb der PDF-Seitenränder. DOCX und EPUB
-  filtern ungültige XML-Zeichen. Textdateien lassen sich auch bei 100 oder mehr
-  Kapiteln in der richtigen Reihenfolge sortieren. PDF, Word und EPUB setzen
-  `[b]`, `[i]`, `[u]` und `[center]` im Satz und über ganze Zeilen um; TXT
-  entfernt die Tags. Vor dem Überschreiben prüft Fenstead die aktive Geschichte
-  und die Zieldateien erneut.
+Fenstead spricht mit jeder OpenAI-kompatiblen API, lokal oder entfernt. In **Settings → AI Settings**:
 
-## Neu in 0.5.1
+1. Trage die **Endpoint address** ein oder nutze einen der folgenden Anbieter.
+2. Füge einen **API-Key** ein, falls der Dienst einen verlangt. Er wird für dieses Windows-Konto und diesen Rechner versiegelt.
+3. Klicke auf **Test connection**. Sobald der Endpunkt antwortet, wähle ein **Modell** aus der Liste.
+4. Meldet der Endpunkt sein Kontextfenster, übernimmt Fenstead es automatisch. Passe Antwortlänge, Sampling und Blockgröße der Zusammenfassungen an dein Modell an.
 
-- **Lorebook.** Fenstead prüft Namen und Aliasse beim Einlesen und beim
-  Übernehmen. Eindeutige Treffer können eine falsche Neuanlage der KI
-  korrigieren. Mehrdeutige Zuordnungen erfordern eine Prüfung. Bereits
-  gespeicherte Dubletten bleiben unverändert. Fenstead erkennt bekannte
-  Kategoriezusätze wie `[Character]` in den Namen aus KI-Antworten.
-- **Felder.** Chat und Textauswahl ergänzen Fakten, Aliasse und Auslöser.
-  Vorhandene Werte bleiben erhalten. Häufige deutsche Feldnamen werden
-  erkannt. Der Auswahldialog übermittelt die vollständige Markierung.
-  Der Chat kennzeichnet gekürzte Kapitelauszüge.
-- **Kapitelgedächtnis.** Die neuen Standardwerte sind 200 Wörter je Block
-  und bis zu 10 % der Kapitelwortzahl für die Zusammenführung. Bei kurzen
-  Kapiteln hat das Minimum von 150 Wörtern Vorrang. Eigene Einstellungen
-  bleiben erhalten. Größere Kontextfenster bieten mehr Raum für frühere Kapitel.
-  Der Standardprompt verlangt die Sprache des Ausgangstextes. Beim Zusammenführen
-  hebt Fenstead Sätze zu Rufnamen, Bedingungen und offenen Fragen hervor.
-- **Kontext und Planung.** Systemtext, Verlauf und Antwort fließen in die
-  Budgetrechnung ein. Sehr lange Passagen ohne Satzzeichen werden aufgeteilt.
-  Abgeschnittene Zusammenfassungen werden erneut angefordert. Scheitert die
-  Zusammenführung, bleiben die fertigen Blocktexte erhalten. Die Kapitelnummer
-  im Planungsprompt ist korrigiert.
+| Anbieter | Beispieladresse | Hinweise |
+| --- | --- | --- |
+| **Demo-Autor** | Leer lassen | Arbeitet offline mit einem eingebauten Autor; praktisch zum Ausprobieren und für Screenshots |
+| **LM Studio** | `http://localhost:1234/v1` | Lokale Modelle |
+| **Ollama** | `http://localhost:11434/v1` | Lokale Modelle |
+| **KoboldCpp / llama.cpp** | `http://localhost:5001/v1` | Die Adresse deines Servers mit `/v1` am Ende |
+| **Entfernter Dienst** | OpenAI-kompatible URL des Dienstes | Benötigt möglicherweise einen API-Key |
 
-## Neu in 0.5.0
+## Schreiben mit Fenstead
 
-0.5.0 ist der GUI-Umbau und der neue Name. Aus Folio wird **Fenstead**; die
-vorhandene Bibliothek, die Einstellungen und die Bücher ziehen beim ersten Start
-mit um.
+| Aktion | Was passiert |
+| --- | --- |
+| **Continue** | Schreibt in einen farblich abgesetzten Entwurf unter dem Kapitel. Erst **Accept** ändert das Manuskript; **Delete**, **Retry** und **Stop** stehen direkt daneben. |
+| **Generate chapter** | Baut aus Prämisse, letzten Zusammenfassungen und Lorebook ein neues Kapitel, Block für Block. Das Ende wird vor dem ersten Satz geplant. Ein Stopp behält die fertigen Blöcke. |
+| **Rewrite / Elaborate** | Markiere eine Passage und ersetze nur diese Zeilen, mit je einem Absatz Kontext davor und danach. Der Standardprompt für Elaborate dehnt die Passage aus, statt die ganze Szene neu zu schreiben. |
+| **Summarise** | Starte die Zusammenfassung über das Rechtsklick-Menü des Kapitels oder den Edit-Dialog. Der neue Text streamt mit Fortschritt und Stopp-Knopf im Kapitel-Dialog; fertige Blöcke überleben einen gestoppten Lauf. |
+| **Proofread** | Prüft Rechtschreibung und Grammatik Absatz für Absatz. Nur exakte Korrekturen werden übernommen; Ratschläge oder eine Umschreibung lassen den Absatz unverändert. |
+| **Chapter chat** | Jedes Kapitel hat eine eigene Unterhaltung. Frag nach einer Einschätzung, lass eine Zusammenfassung vorschlagen, Lore-Fakten herausziehen oder eine Figur, einen Ort oder einen Gegenstand erfinden. Jede Aktion wartet auf **Accept**, **Deny** oder **Retry**. |
 
-- **Vier Seiten statt Panels.** Write, Lorebook, Export und Settings füllen
-  jeweils das Fenster. Das Titel-Menü ist die Startseite; **Home** und der
-  Storytitel führen dorthin zurück, und dort verschwinden die Tabs.
-- **Stories leben im Titel-Menü.** Die Write-Seitenleiste listet nur Kapitel;
-  **Löschen** liegt am Mülleimer-Symbol unten links und öffnet ein Fenster.
-- **Lorebook und Export sind ganze Seiten**, mit Suche, Filtern und responsive
-  Kartenraster bzw. Exportformular mit Vorschau.
-- **Settings hat drei Kategorien** – General, AI Settings und Prompts –, wobei
-  der Prompt-Editor direkt in der Seite steht.
-- **Eine Zusammenfassung gehört zum Kapitel.** Sie entsteht über das
-  Rechtsklick-Menü des Kapitels oder den Edit-Dialog; eine vorhandene fragt vor
-  dem Überschreiben nach.
-- **Titelbilder.** PNG oder JPEG im Story-Editor wählen; PDF und EPUB beginnen
-  mit dem Cover.
-- **Der Name ist überall.** Fenstertitel, EXE, DOCX-/PDF-Metadaten, Datenordner
-  (`%APPDATA%\Fenstead`, migriert von `%APPDATA%\Folio`) und Standard-Exportordner
-  folgen Fenstead.
-- **Klick auf die Versionsnummer** unten in der Write-Seitenleiste öffnet
-  **Settings → About** mit dem GitHub-Link des Projekts.
-- **Banned Phrases** in den Settings: Wörter oder Phrasen eintragen, die die KI
-  nie benutzen soll, jede per Klick an- oder abschalten; nur die eingeschalteten
-  gehen mit Continue, Rewrite, Elaborate und generierten Kapiteln mit.
-- **Volle Sampling-Regler** in den AI Settings: Temperature, Top P, Top K, Min P,
-  Top A, Repetition Penalty, Frequency Penalty und Presence Penalty, jeweils mit
-  kurzem Tooltip.
-- **Erzähl-Einstellungen für jede Story.** Point of View, Prose Style, Tense,
-  Content Rating und House Rules werden beim Anlegen gewählt, lassen sich später
-  in den Story-Details ändern und gehen mit der Prämisse in jede Prosa-Anfrage.
-  Der Prompt-Block, der früher „Story bible“ hieß, heißt jetzt **Premise**.
-  Eine Story anzulegen öffnet sich als ganze Seite, nicht als kleiner Dialog.
-- **Neue Stories starten leer.** Eine neue Story hat keine Kapitel; das erste
-  kann getippt oder über „Generate chapter“ erzeugt werden.
-- **Summary-Korrekturen.** Ein Start öffnet den Kapitel-Dialog und streamt den
-  Text dort; die Überschreiben-Frage schließt sich nach der Antwort; jeder Block
-  eines langen Kapitels wird gelesen und keine Zusammenfassung am Ende
-  abgeschnitten; Zusammenfassungen nutzen eine sachliche Stimme statt der
-  Prosa-Stimme. Die Länge ist ein Bereich — standardmäßig mindestens 150 Wörter,
-  höchstens 5 % des Kapitels — und beide Grenzen sind in den Settings änderbar.
-  Spätere Blöcke sehen außerdem die früheren Block-Zusammenfassungen, damit
-  Namen erhalten bleiben statt zu „die Frau“ oder „der Mann“ zu werden.
+- **Steering:** Sag dem Partner, wohin die nächste Passage gehen soll – ein Sturm, ein Geständnis, eine ruhigere Szene – oder lass das Feld leer und das Modell entscheiden. Das Feld ist optional und wird nach dem Annehmen eines Entwurfs geleert.
+- **Gedächtnis für das ganze Buch:** Jedes Kapitel bekommt seine eigene Zusammenfassung. Die neuesten gehen vollständig mit, ältere verdichten sich zu einem „Story so far“-Recap, und jede Anfrage trägt Recap, letzte Zusammenfassungen und das offene Kapitel. Lange Kapitel werden blockweise zusammengefasst; spätere Blöcke sehen die früheren Zusammenfassungen, damit Namen erhalten bleiben.
+- **Prämisse der Geschichte:** Point of View, Prose Style, Tense, Content Rating und House Rules werden beim Anlegen gewählt und lassen sich in Story details ändern. Sie gehen mit der Prämisse in jede Prosa-Anfrage ein.
+- **Banned Phrases:** Wörter oder Phrasen eintragen, die die KI nie benutzen soll, und jede einzeln ein- oder ausschalten. Eingeschaltete Phrasen gehen mit Continue, Rewrite, Elaborate und generierten Kapiteln mit.
+- **Lore auf der Seite:** Der Knopf **Lore** in der Typ-Leiste unterstreicht jeden Lorebook-Namen, Alias und Trigger mit einer grünen gepunkteten Linie. Klicke ein markiertes Wort mit der rechten Maustaste und wähle **Lorebook**, um den Eintrag zu öffnen.
 
-## Neu in 0.4.0
+| Schreiben | Assistenten-Chat |
+| :---: | :---: |
+| [![Ein Kapitel mit Formatierungsleiste und Entwurfsbereich schreiben](app/shots/rework/03-write-1440x900.png)](app/shots/rework/03-write-1440x900.png) | [![Ein Kapitel mit dem Assistenten besprechen](app/shots/rework/22-chapter-chat-1440x900.png)](app/shots/rework/22-chapter-chat-1440x900.png) |
 
-0.4.0 ergänzt die Kapitel-Generierung. Fenstead plant das Kapitel mit der KI und
-schreibt es dann Block für Block bis zum geplanten Ende.
+## Lorebook
 
-- **Ein Kapitel auf Knopfdruck.** Titel (oder ein Vorschlag der KI), eine
-  ungefähre Länge von 2.000 bis 12.000 Wörtern und optional Steering; Prämisse,
-  die letzten Zusammenfassungen und das Lorebook kommen automatisch mit.
-- **Erst planen, dann schreiben.** Der Plan nennt den Titel, das Ende, auf das
-  das Kapitel zuläuft, und einen Beat pro Block. Danach schreibt Fenstead: Öffnung,
-  Zuspitzung und einen kurzen Nachklang, der das Ende setzt.
-- **Fehlende Zusammenfassungen** im letzten Fenster werden vor dem Start
-  angeboten und können zuerst geschrieben werden.
-- **Kontrolle während des Laufs.** Stop behält die fertigen Blöcke, Retry setzt
-  am nächsten Block an, Delete entfernt das leere Kapitel und öffnet das Fenster
-  wieder. Blöcke enden auf vollständigen Sätzen; ein Kapitel hat mindestens
-  2.000 Wörter, ein Block mindestens 1.000.
+Jede Geschichte hat ihr eigenes Lorebook. Kategorien, Aliase, Trigger-Wörter und Pinning halten festgelegte Fakten für die KI verfügbar.
 
-## Neu in 0.3.0
+- **Karten auf einen Blick:** Einträge liegen in einem responsiven Raster aus 3:2-Karten. Namen umfassen bis zu zwei Zeilen, Beschreibungen zeigen eine Vorschau, Aliase und Trigger stehen am unteren Rand. Ein Klick öffnet den vollständigen Eintrag; ein Rechtsklick öffnet Anheften, Bearbeiten und Löschen.
+- **Für längere Listen gemacht:** Die Reihen bleiben auch mit 10 oder mehr Einträgen und zwischen 1040×680 und 1920×1080 sauber ausgerichtet. Lange Beschreibungen lassen sich im Editor scrollen, während Save und Cancel sichtbar bleiben.
+- **Was mit einer Anfrage mitreist:** Erwähnte oder angeheftete Einträge gehen mit jeder Anfrage mit, damit die KI den aufgestellten Fakten folgen kann.
+- **Sichere Aktualisierungen:** Fenstead prüft vorgeschlagene Namen und Aliase vor dem Speichern gegen vorhandene Einträge. Bestehende Fakten, Aliase, Trigger, Kategorie und Pinning bleiben erhalten; wiederholte Fakten werden übersprungen. Erfundene Einträge tragen im Lorebook die Kennzeichnung **invented**. Mehrdeutige oder widersprüchliche Treffer müssen geprüft werden.
 
-0.3.0 ist die erste öffentliche Fassung seit 0.2.4 und fasst die Runden
-0.2.5–0.2.9 zusammen. Sie bringt zwei Exportformate und die Bearbeitung, die
-dem Kapitel gefehlt hat.
+| Lorebook | Story details |
+| :---: | :---: |
+| [![Lorebook-Einträge als 3:2-Karten](app/shots/rework/05-lorebook-1440x900.png)](app/shots/rework/05-lorebook-1440x900.png) | [![Prämisse und Erzählweise einer Geschichte bearbeiten](app/shots/rework/17-story-editor-1440x900.png)](app/shots/rework/17-story-editor-1440x900.png) |
 
-- **Word- und EPUB-Export.** Neben dem PDF schreibt Fenstead eine `.docx` mit
-  Titelseite, Inhaltsverzeichnis und jedem Kapitel als Überschrift 1 oder ein
-  `.epub` mit Titelblatt, Verzeichnis und einem Kapitel pro XHTML-Datei. Das
-  Verzeichnis entsteht beim Export und ist beim Öffnen schon gefüllt;
-  Seitenzahlen bleiben bei Word, OpenOffice oder dem Reader.
-- **Suchen und Ersetzen im Buch.** Im Kapitel oder im ganzen Buch suchen,
-  einzeln oder überall ersetzen, mit Wortstatistik und Rechtsklick-Menü.
-- **Formatierung im Kapitel.** Fett, kursiv, unterstrichen und Listen bleiben
-  beim Bearbeiten erhalten und gehen in den PDF- und Word-Export.
-- **Eine Schriftwahl, die fürs Buch gilt** – in jedem Look.
+## Export
 
-## Neu in 0.2.9
+Auf der Seite **Export** wählst du ein Format für das ganze Buch oder eine Textdatei pro Kapitel:
 
-Beim Klicken auf **B**, **I**, **U**, die Listenknöpfe oder die Schrift-/Größen-
-Auswahl bleibt die Cursor- bzw. Auswahlposition im Kapitel erhalten. Die
-Typ-Leiste gibt den Fokus an das Schreibfeld zurück, sodass direkt an derselben
-Stelle weitergeschrieben werden kann.
+| Format | Was du erhältst |
+| --- | --- |
+| **PDF** | Eine Datei mit Titelseite, Inhaltsverzeichnis und einem Lesezeichen pro Kapitel. Ein gesetztes Cover wird vorangestellt. Zeichen außerhalb von WinAnsi (etwa Emojis) erscheinen als `?`; nimm dafür DOCX oder EPUB. |
+| **Word (`.docx`)** | Titelseite, Inhaltsverzeichnis und jedes Kapitel als Heading 1, mit echtem Fett, Kursiv, Unterstreichung und zentrierten Absätzen. |
+| **EPUB (`.epub`)** | Ein E-Book mit Cover-Seite, Titelseite, Inhaltsverzeichnis und einem Kapitel pro Abschnitt. |
+| **Text pro Kapitel** | UTF-8-Dateien wie `Buch_01_Ankunft.txt`. Ab 100 Kapiteln wechselt die Nummerierung auf `001`, `002` usw.; nutze einen neuen Ordner, damit alte und neue Dateien sich nicht vermischen. |
 
-## Neu in 0.2.8
+PDF, Word und EPUB setzen `[center]`, `[b]`, `[i]` und `[u]` um, auch verschachtelt und mitten im Satz. Aus `[i]dinokm[/i], [i]drem[/i] and [i]lok[/i]` werden drei kursiv gesetzte Wörter mit normaler Interpunktion. `[center]` zentriert den Absatz. Der Text-Export entfernt erkannte Tags; unbekannte Klammern wie `[Notiz]` bleiben wörtlich erhalten. Das Manuskript selbst wird durch einen Export nie verändert.
 
-**B**, **I** und **U** funktionieren jetzt auch ohne Markierung. Ein Klick bei
-bloßem Cursor setzt den Stil für den nächsten getippten Text; der Knopf bleibt
-aktiv, bis der Stil wieder ausgeschaltet, der Cursor bewegt oder Text markiert
-wird. So lässt sich direkt in fett, kursiv oder unterstrichen weiterschreiben.
+Existiert eine Zieldatei bereits, fragt Fenstead vor dem Ersetzen nach und prüft vor dem Schreiben die aktive Geschichte und die Zieldateien erneut. Eine inzwischen geänderte oder neu hinzugekommene Datei wird erneut zur Bestätigung aufgelistet; eine gesperrte Datei meldet den Fehler und behält ihren alten Inhalt.
 
-## Neu in 0.2.7
+| Export | Settings: AI Settings |
+| :---: | :---: |
+| [![Exportformat wählen und die Dateien in der Vorschau prüfen](app/shots/rework/13-export-1440x900.png)](app/shots/rework/13-export-1440x900.png) | [![KI-Endpunkt, Modell und Sampling einstellen](app/shots/rework/09-settings-connection-1440x900.png)](app/shots/rework/09-settings-connection-1440x900.png) |
 
-Die Schriftwahl gilt jetzt in jedem Look. Der Type-Dropdown ist immer aktiv; er
-ändert Kapiteltext, Kapiteltitel und Entwurf, nicht die Oberfläche. White und
-Corpo behalten ihre Sans-Schrift für die UI.
+## Aktualisieren, Backup und Rollback
 
-## Neu in 0.2.6
+Fenstead ist portabel, die Bibliothek liegt aber im Windows-Profil. Schließe Fenstead und sichere deine Daten vor einer Aktualisierung. Bewahre `Fenstead-1.0.0.exe` neben älteren Fassungen auf, wenn du einfach zurückrollen möchtest; jede Version bleibt auf der [Release-Seite](https://github.com/truekry/Fenstead/releases).
 
-0.2.6 bringt Formatierung in die Kapitel: In der Typ-Leiste des Kapitels
-sitzt eine sichtbare Formatierungsleiste mit **B**, **I**, **U** für den
-markierten Text sowie Aufzählung (`•`) und Nummerierung (`1.`) für den
-aktuellen oder markierten Absatz. Fett, kursiv und fett-kursiv nutzen echte
-Systemschriftschnitte; Unterstreichung wird gezeichnet. Die Formatierung
-überlebt normales Tippen, Einfügen, Rücktaste und die normalen
-Kapitel-Aktualisierungen des Editors. Listen sind reine Textpräfixe
-(`• ` / `1. `, `2. `), keine Rich-List-Metadaten – sie bleiben im Text sichtbar
-und werden beim Export mitgeführt. Der PDF-Export übernimmt fett, kursiv,
-fett-kursiv und Unterstreichung; Listen werden als Textpräfixe exportiert.
+| Aufbewahren | Enthält |
+| --- | --- |
+| `%APPDATA%\Fenstead\config.json` | Einstellungen, Endpunkt, Modell, Prompts und Sampling |
+| `%APPDATA%\Fenstead\secrets.pepper` | Rechner- und Kontobindung des versiegelten API-Keys. Zusammen mit `config.json` aufbewahren; ohne diese Datei muss der Key neu eingegeben werden |
+| `%APPDATA%\Fenstead\stories\` | Eine JSON-Datei pro Buch sowie Cover und Cover-Vorschaubilder |
+| `%APPDATA%\Fenstead\trash.json` | Zuletzt gelöschte Bücher, Kapitel und Lore-Einträge |
 
-**Noch offen:** Eine Ausrichtung der Absätze (links/zentriert/rechts) gibt es
-in 0.2.6 noch nicht. Der einzelne egui-Texteditor kann Absätze nicht
-unabhängig ausrichten; dafür ist ein eigener Absatz-Editor nötig und der
-nächste Schritt. Die lokale Reasoning-Endpoint-Korrektur aus 0.2.5 bleibt
-enthalten.
+Für eine Neuinstallation kopierst du diesen Ordner oder richtest `FENSTEAD_DATA_DIR` auf einen Bibliotheksordner. Eine kopierte `config.json` öffnet auf einem anderen PC, nicht aber ihr versiegelter API-Key; gib den Key dort neu ein. Eine ältere **Folio**-Bibliothek wird beim ersten Start übernommen, und eine alte `library.json` bleibt als `library.json.migrated-*` erhalten.
 
-Die Offline-Suite zählt jetzt 375 Tests: 361 bestanden, 14 ignoriert, 0 Fehler.
+## Problembehandlung
 
-## Neu in 0.2.5
+<details>
+<summary><strong>Der KI-Partner antwortet nicht</strong></summary>
 
-0.2.5 bringt dem Schreibfeld die Textbearbeitung aus WordPad: Suchen und
-Ersetzen vollständig, eine Wortstatistik und ein Rechtsklick-Menü. 0.2.4 war
-die vorherige Wartungsrunde.
+- Prüfe, ob der lokale Server läuft und ob die Endpunktadresse mit `/v1` endet, sofern dein Backend das erwartet.
+- Klicke in **Settings → AI Settings** auf **Test connection**. Sobald eine Antwort kommt, wähle in der Liste ein **Modell**.
+- Verlangt der Endpunkt einen Key, füge ihn unter **API key** ein. Bei einem lokalen Server im Heimnetz ist das oft nicht nötig.
+- Wird der Platz knapp, verringere die Antwortlänge, kürze den Prompt oder trage das Kontextfenster des Modells ein. Die Kapitelgenerierung reserviert bei bekanntem Kontextfenster genug Antworttokens für jeden Block.
 
-- **Suchen und Ersetzen.** Suche nach ganzen Wörtern („Mira“ findet nicht
-  „miracle“), einzelnes Ersetzen mit Sprung zum nächsten Treffer, Ersetzen im
-  ganzen Kapitel und im ganzen Buch, `F3`/`Shift+F3` für nächsten/vorherigen
-  Treffer und `Ctrl+H` für Find & Replace.
-- **Statistik.** Die Wortzahl im Kopf des Kapitels zeigt beim Überfahren Wörter,
-  Zeichen, Zeichen ohne Leerzeichen und Absätze.
-- **Rechtsklick-Menü.** Kopieren (bei Markierung), Alles auswählen, Suchen und
-  Ersetzen sind immer im Menü; bei Markierung zusätzlich Rewrite, Elaborate und
-  Lore-Eintrag anlegen. Tastenübersicht beim Überfahren von „Type“.
-- **Lokale Reasoning-Modelle.** `chat_template_kwargs` mit `enable_thinking:
-  false` wird an den Endpunkt geschickt, damit Reasoning-Modelle (z. B. Qwen3)
-  nicht mit leerer Antwort zurückkommen.
+</details>
 
-## Funktionen
+<details>
+<summary><strong>Ein Entwurf, eine Zusammenfassung oder eine Korrektur wurde nicht fertig</strong></summary>
 
-- **Entwürfe unter deiner Kontrolle.** „Continue“ schreibt in einen farblich
-  abgesetzten Entwurf unter dem Kapitel; erst **Accept** ändert das Manuskript.
-  **Delete**, **Retry** und **Stop** stehen direkt daneben.
-- **Ein ganzes Kapitel, geplant und geschrieben.** „Generate chapter“ baut aus
-  Story-Bibel, den letzten Zusammenfassungen und dem Lorebook ein neues Kapitel,
-  Block für Block. Das Ende wird geplant, bevor der erste Satz entsteht.
-- **Steering und gezielte Rewrites.** Sag dem Partner, wohin die nächste Passage
-  gehen soll – ein Sturm, ein Geständnis, eine ruhigere Szene – oder lass das
-  Feld leer und das Modell entscheiden. Text markieren, Rewrite oder Elaborate:
-  nur diese Zeilen werden ersetzt, mit je einem Absatz Kontext davor und danach.
-- **Ein Assistent, der dieses Kapitel liest.** Ein eigener Chat pro Kapitel
-  kann über die Seite sprechen, eine neue Zusammenfassung vorschlagen,
-  Lore-Fakten herausziehen oder auf Wunsch eine neue Figur, einen Ort oder ein
-  Item erfinden. Jede Aktion wartet auf Accept/Deny/Retry; erfundene Einträge
-  tragen im Lorebook den Chip **invented**.
-- **Ein Lorebook, das die Geschichte zusammenhält.** Kategorien, Aliase,
-  Trigger-Wörter und Pinning. Erwähnte oder angeheftete Einträge reisen mit
-  jeder Anfrage mit, damit die KI dem Buch nicht widerspricht.
-- **Gedächtnis für das ganze Buch.** Jedes Kapitel bekommt seine eigene
-  Zusammenfassung. Die neuesten gehen in voller Länge mit, die älteren
-  verdichten sich zu einem „Story so far“-Recap, und jede Anfrage trägt Recap,
-  letzte Zusammenfassungen und das offene Kapitel. Lange Kapitel werden
-  blockweise zusammengefasst; ein gestoppter Lauf behält die fertigen Blöcke.
-- **Korrekturlesen, das die Seite respektiert.** Rechtschreibung und Grammatik
-  werden absatzweise geprüft; nur exakte Korrekturen werden übernommen. Ein
-  Modell, das Ratschläge oder eine Umschreibung liefert, lässt den Absatz
-  unverändert.
-- **Export.** Ein PDF für das ganze Buch mit Inhaltsverzeichnis und Lesezeichen,
-  eine Word-Datei (`.docx`), ein EPUB-Buch (`.epub`) oder eine Textdatei pro
-  Kapitel. Das Verzeichnis wird beim Export als eine Zeile pro Kapitel
-  geschrieben; Seitenzahlen überlassen wir Word, OpenOffice oder dem Reader,
-  weil dort paginiert wird. Im PDF erscheinen Zeichen außerhalb von WinAnsi
-  (etwa Emojis) als `?`. Für solche Texte eignen sich DOCX und EPUB.
-  PDF, Word und EPUB erkennen `[center]`, `[b]`, `[i]` und `[u]`, auch
-  verschachtelt und mitten im Satz. Aus `[i]dinokm[/i], [i]drem[/i] and
-  [i]lok[/i] werden drei kursiv gesetzte Wörter mit normaler Interpunktion.
-  `[center]` zentriert den Absatz. TXT entfernt die erkannten Tags und behält
-  nur den lesbaren Text. Unbekannte Klammern wie `[Notiz]` bleiben erhalten.
-  Textdateien heißen beispielsweise `Buch_01_Ankunft.txt`. Ab 100 Kapiteln
-  beginnt die Nummerierung mit `001`. Ein neuer Zielordner verhindert, dass
-  sich alte und neue Exporte mit unterschiedlicher Nummerierung vermischen.
-- **Jeder OpenAI-kompatible Endpunkt.** Lokal oder entfernt. Die Lampe in der
-  oberen Leiste zeigt, ob er antwortet, welches Modell läuft und wie groß sein
-  Kontextfenster ist. Ohne Endpunkt hält ein Demo-Autor die App nutzbar.
-- **Ruhig by design.** Kein Konto, keine Cloud. Der API-Key ist an diesen
-  Rechner gebunden, und ein Fenster pro Bibliothek verhindert, dass zwei Kopien
-  übereinander schreiben.
+- **Stop** behält empfangenen Text oder fertige Blöcke zur Prüfung. Ein gestoppter Prosa-Entwurf bleibt mit Retry und Delete unter dem Kapitel.
+- Eine verspätete Antwort ändert das Kapitel nach Stop nicht mehr. Proofreading übernimmt nur exakte Korrekturen; eine Umschreibung oder ein Ratschlag lässt den Absatz unverändert.
+- KI-Ausgaben sind nicht deterministisch. Prüfe erfundene Details, Korrekturen, Namen und Zusammenfassungen, bevor du sie annimmst.
+- Kapitelzusammenfassungen und Lore-Vorschläge werden nie ohne Bestätigung übernommen.
 
-## Download
+</details>
 
-`Fenstead-1.0.0.exe` ist eine portable Windows-Anwendung – doppelklicken, keine
-Installation. Die Datei ist nicht signiert, Windows SmartScreen fragt beim
-ersten Start deshalb möglicherweise nach.
+<details>
+<summary><strong>Speichern, fehlende Dateien oder der Papierkorb</strong></summary>
 
-Veröffentlichte Versionen stehen auf der [Release-Seite](https://github.com/truekry/Fenstead/releases).
+- Änderungen werden nach einer kurzen Pause automatisch gespeichert. Scheitert das Speichern beim Schließen des Fensters, bietet Fenstead **Keep editing** oder **Close anyway** an.
+- Eine Datei, die nicht gelesen werden kann, wird als `*.broken-*` beiseitegelegt; die anderen Bücher laden weiter. Lässt sich ein Buch nicht speichern, prüfe Ordnerrechte und ob ein anderes Programm die Datei geöffnet hält.
+- Ein gelöschtes Buch wird nach „Recently deleted“ kopiert, bevor seine Datei entfernt wird. Beim Wiederherstellen wird zuerst das Buch gespeichert und dann die Kopie im Papierkorb entfernt. Eine gesperrte `trash.json` verhindert das Löschen, statt das Backup zu riskieren.
+- Nur eine Fenstead-Instanz kann einen Bibliotheksordner verwenden. Ein zweiter Start holt das laufende Fenster nach vorn.
 
-## Den KI-Partner verbinden
+</details>
 
-In den **Settings** (oben rechts; sie öffnen sich in der rechten Leiste):
+<details>
+<summary><strong>Exporte: fehlende Dateien, Formatierung oder Überschreibfragen</strong></summary>
 
-1. **Endpoint** eintragen, zum Beispiel
-   - LM Studio: `http://localhost:1234/v1`
-   - Ollama: `http://localhost:11434/v1`
-   - KoboldCpp oder llama.cpp-Server: die jeweilige lokale Adresse
-   - ein entfernter, OpenAI-kompatibler Dienst
-2. **Modell** eintragen (oder aus der Liste wählen, die der Endpunkt meldet).
-3. Optional einen **API-Key**, falls der Dienst einen verlangt. Server im
-   eigenen Netz brauchen in der Regel keinen.
-4. **Test connection** drückt die Lampe oben rechts auf Grün, sobald ein Modell
-   antwortet. Das Kontextfenster wird, wenn der Endpunkt es meldet, automatisch
-   übernommen.
+- Schließe die Zieldatei in deinem PDF-Betrachter oder Editor, bevor du sie überschreibst; eine gesperrte Datei meldet den Fehler und bleibt unverändert.
+- Hat sich der Ordner geändert, nachdem du die Überschreibfrage geöffnet hast, listet Fenstead die aktuellen Dateien erneut auf. Prüfe die Liste und wähle noch einmal **Replace files**.
+- Inline-`[b]`, `[i]`, `[u]` und `[center]` werden in PDF, DOCX und EPUB formatiert und in TXT entfernt. Unbekannte Klammern bleiben erhalten. Für Zeichen außerhalb von WinAnsi nutzt du DOCX oder EPUB; im PDF erscheinen sie als `?`.
+- Text-Exporte sortieren Kapitelnummern auch bei 100 oder mehr Kapiteln richtig. Exportiere beim Umstieg von einer älteren zweistelligen Nummerierung in einen neuen Ordner.
+- Exporte aus älteren Versionen sollten erneut erstellt werden, um die Formatierungskorrekturen zu übernehmen.
 
-Bleibt der Endpoint leer, schreibt der **Demo-Autor** weiter – nützlich zum
-Ausprobieren und für Screenshots.
+</details>
 
-## Selbst bauen
+<details>
+<summary><strong>Aus dem Quelltext bauen, Tests und Projektstruktur</strong></summary>
 
-Voraussetzungen: aktuelles stabiles Rust (Edition 2021). Gebaut und getestet
-mit Rust 1.99.
+Voraussetzungen: aktuelles stabiles Rust (Edition 2021). Gebaut und getestet mit Rust 1.99.
 
 ```bash
 cd app
 cargo build --release
 ```
 
-Die fertige Datei liegt danach unter `app/target/release/fenstead.exe`.
+Die ausführbare Datei liegt danach unter `app/target/release/fenstead.exe`. Unter Windows findet `build.rs` den Ressourcencompiler (`rc.exe` für MSVC, `windres` für GNU) und bettet Icon und Versionsdaten ein. Ohne SDK baut das Projekt trotzdem; die EXE trägt dann das Standard-Icon, das Fenster zeigt aber weiterhin das Fenstead-Logo.
 
-Unter Windows holt `build.rs` sich das Programm-Icon über `rc.exe` aus dem
-Windows SDK. Fehlt das SDK, baut das Projekt trotzdem – dann trägt die EXE nur
-das Standard-Icon, das Fenster zeigt weiterhin das Fenstead-Logo.
-
-## Tests
+Die Offline-Suite startest du mit:
 
 ```bash
 cd app
 cargo test
 ```
 
-Die reguläre Windows-Suite umfasst 543 Offline-Tests. Weitere 19 Tests sind optional.
-Der folgende Befehl prüft Zusammenfassungen und Lorebook mit zwei erfundenen
-deutschen Kapiteln. Dazu wird ein lokaler OpenAI-kompatibler Endpunkt benötigt,
-der mindestens 32.768 Kontexttokens meldet.
+Die reguläre Windows-Suite umfasst 543 Offline-Tests. Weitere 19 Tests sind optional. Zwei deutsche Live-Tests decken Kapitelgedächtnis und Lorebook-Aktualisierungen mit erfundenen Kapiteln gegen einen lokalen OpenAI-kompatiblen Endpunkt ab, der mindestens 32.768 Kontexttokens meldet:
 
 ```bash
 FOLIO_LAN_URL=http://localhost:1234/v1 cargo test ai::tests::lan::german_lan_ -- --ignored --test-threads=1
 ```
 
-`FOLIO_LAN_MODEL` und `FOLIO_LAN_API_KEY` sind optional; ohne Modellname
-antwortet das geladene Modell des Endpunkts. Unter Windows-PowerShell setzt du
-die Variable vorher mit `$env:FOLIO_LAN_URL="http://localhost:1234/v1"`. Die
-Ergebnisse hängen von Modell und Einstellungen ab.
-Die Tests decken unter anderem den SSE-Stream samt Abbruch und Fortsetzung,
-den Entwurfs-Lebenszyklus, die Prompt-Zusammensetzung, das Lorebook-Matching,
-die blockweisen Zusammenfassungen samt Merge, das Speichern und Laden alter
-Bibliotheken, die Migration von `library.json` zu `config.json` plus einer Datei
-pro Buch, die Story-/Kapitel-/Lore-Keys und den PDF-, DOCX- und EPUB-Writer ab.
-
-Einige dieser Tests hängen davon ab, was das Modell tatsächlich antwortet. Ein
-kleines lokales Modell liefert gelegentlich ein Sonderzeichen-Token oder eine
-Wiederholungsschleife statt Text; die Offline-Suite ist davon nicht betroffen.
-
-## Projektstruktur
+`FOLIO_LAN_MODEL` und `FOLIO_LAN_API_KEY` sind optional; ohne Modellname antwortet das geladene Modell des Endpunkts. Unter Windows-PowerShell setzt du die Variable vorher mit `$env:FOLIO_LAN_URL="http://localhost:1234/v1"`. Die Ergebnisse hängen von Modell und Einstellungen ab. Für die manuelle Prompt-Auswertung gibt es `FOLIO_LAN_URL=... cargo test ai::tests::prompt_eval -- --ignored --nocapture --test-threads=1`.
 
 ```text
 app/
 ├── src/
-│   ├── app/        Obere Leiste, Bibliothek, Editor, rechte Seitenleiste,
-│   │               Dialoge und die zustandsbezogenen Aktionen
+│   ├── app/        Fenster: obere Leiste, Tabs, Titelmenü, Kapitel, Editor,
+│   │               ganze Seiten, Dialoge und zustandsbezogene Aktionen;
+│   │               ui/ enthält Seiten und Fenster
 │   ├── ai/         Prompts, Endpunkt, Streaming, Lore-Vorschläge, Korrektur,
 │   │               Budgets und Demo-Autor
-│   ├── model/      Bibliothek, Story/Kapitel/Entwurf, Einstellungen, Keys,
-│   │               Store (config.json, eine Datei pro Buch), Export
+│   ├── model/      Bibliothek, Story/Kapitel/Entwurf, Einstellungen, Cover, Keys,
+│   │               Store (config.json, eine Datei pro Buch), Instanzschutz, Export
 │   ├── pdf/        kleiner PDF-Writer ohne externe Abhängigkeiten
-│   ├── theme.rs    Die drei Looks: White, Paper und Corpo
+│   ├── theme.rs    die drei Looks: White, Paper und Corpo
 │   ├── fonts.rs    Systemschriften
 │   ├── folder.rs   Ordner im Explorer öffnen
-│   └── main.rs     Start, Fenster, Icon
+│   └── main.rs     Start, Fenster, Icon, Screenshot-CLI
 ├── assets/         Icons und die Windows-Ressourcendatei
 ├── tools/          make_icon.py
-├── shots/          Screenshots
-├── build.rs        Icon und Versionsdaten in die EXE
+├── shots/          Screenshots, darunter shots/rework/
+├── build.rs        Icon und Versionsdaten in der EXE
 ├── Cargo.toml
 └── Cargo.lock
-dist/               lokale Release-Builds (nicht im Repository)
 ```
 
-Jedes Untermodul bringt einen eigenen `impl`-Block für den Fensterzustand mit
-und greift über `use super::*;` auf die gemeinsamen Typen zu. So bleibt eine
-Änderung an einer Stelle lokal.
+Die Screenshots sind ein Debug-Build-Werkzeug: Release-Builds ignorieren die Screenshot-Variablen. Wähle eine Ansicht mit `FENSTEAD_VIEW`, mehrere Schritte mit `FENSTEAD_STEPS`, die Fenstergröße für einen Shot mit `FENSTEAD_WINDOW` und erzwinge mit `FENSTEAD_THEME` `white`, `paper` oder `corpo`. Die früheren `FOLIO_*`-Namen funktionieren weiterhin als Alias.
 
-## Daten und Datenschutz
+```powershell
+cd app
+$env:FENSTEAD_STEPS = "title@1440x900,write@1440x900,lorebook@1440x900,settings@1440x900,export@1440x900"
+.\target\debug\fenstead.exe --shots .\shots\rework
+Remove-Item Env:FENSTEAD_STEPS
+```
 
-- Die Einstellungen liegen in `%APPDATA%\Fenstead\config.json`, jedes Buch in
-  einer eigenen Datei unter `%APPDATA%\Fenstead\stories\` (unter Linux/macOS:
-  `~/.fenstead/`).
-- Die Dateien sind lesbares JSON: Endpoint-Adresse, Modellname, Prompts und
-  alle übrigen Einstellungen lassen sich lesen und ändern. **Nur der API-Key ist
-  versiegelt**: er liegt als `api_key_sealed` und hängt an diesem Rechner,
-  diesem Konto und der Datei `secrets.pepper` neben der Config. Eine kopierte
-  `config.json` geht auf keinem anderen Rechner auf; bewahre `secrets.pepper`
-  zusammen mit ihr auf, sonst muss der Key neu eingegeben werden. Das schützt
-  die Datei im Ruhezustand, nicht gegen Schadsoftware im eigenen Konto.
-- Fenstead sendet keine Telemetrie. Netzwerkverkehr geht ausschließlich an den
-  eingestellten Endpunkt.
-- Beim ersten Start mit der neuen Ablage wird eine alte `library.json`
-  automatisch konvertiert und als `library.json.migrated-*` aufbewahrt.
-- Lässt sich eine Buchdatei nicht lesen, wird sie als `*.broken-*` beiseitegelegt
-  und nicht überschrieben; die übrigen Bücher laden weiter.
+Weitere Screenshots liegen in `app/shots/rework/`, darunter die 1040×680-Fassungen. Die Offline-Suite deckt unter anderem den SSE-Stream samt Abbruch und Fortsetzung, den Entwurfs-Lebenszyklus, die Prompt-Zusammensetzung, das Lorebook-Matching, blockweise Zusammenfassungen samt Merge, das Laden älterer Bibliotheken, die Migration auf eine Datei pro Buch, Story-/Kapitel-/Lore-Keys, die Screenshot-Zuordnung sowie PDF, DOCX und EPUB ab.
 
-## Screenshots
+</details>
 
-Die [englische Anleitung](README.md) enthält die Galerie mit Bildern aus
-`app/shots/rework/` in 1040×680 und 1440×900.
+## Lizenz und Mitwirkende
 
-## Entstehung und Autoren
+Die eigenen Beiträge zu Fenstead stehen unter der [MIT-Lizenz](LICENSE). Fenstead wurde von **truekry** mit KI-Unterstützung erstellt und nutzt Rust, egui/eframe und weitere Open-Source-Crates; Fremdbibliotheken behalten ihre eigenen Lizenzen in `Cargo.lock`. Fenstead enthält keine KI-Modelle oder Stimmen. Modelle und Dienste, die du verbindest, unterliegen deren eigenen Bedingungen.
 
-Fenstead ist ein Beispiel dafür, wie weit menschliche Führung und KI-Code
-zusammenkommen können – und wo die Grenze bleibt.
+- **truekry** – Idee, Design, Anforderungen, Auswahl der Funktionen, Tests und Abnahme. Jede Entscheidung darüber, was die App können soll und was gut genug ist, kam von hier.
+- **DeepSeek V4.1 Flash** – Code, Tests und Dokumentation, geschrieben mit dem Autor in OpenCode: Modulaufteilung, GUI-Umbau, Fehlersuche mit Regressionstests, blockweise Zusammenfassungen und geteilte Ablage mit Story-Keys.
+- **OpenAI Codex** – KI-Unterstützung für 0.5.1 bei der Fehlerprüfung, den Kapitelzusammenfassungen und der Kontextplanung, der Feldübernahme und Duplikatprüfung im Lorebook sowie den Regressionstests.
 
-- **truekry** – Idee, Design, Anforderungen, Auswahl der Funktionen, Tests und
-  Abnahme. Jede Entscheidung darüber, was die App können soll und was gut genug
-  ist, kam von hier.
-- **DeepSeek V4.1 Flash** – Code, Tests und Dokumentation, geschrieben im
-  Zusammenspiel mit dem Autor in OpenCode. Dazu gehören auch der Umbau von einer
-  großen Datei in die heutige Modulstruktur, die Fehlersuche mit
-  Regressionstests, die blockweisen Zusammenfassungen und die geteilte Ablage
-  mit Story-Keys.
-- **OpenAI Codex** – KI-Unterstützung für 0.5.1 bei der Fehlerprüfung, den
-  Kapitelzusammenfassungen und der Kontextplanung, der Feldübernahme und
-  Duplikatprüfung im Lorebook sowie den Regressionstests.
-
-Der Quelltext wurde bewusst nicht als „von einer KI erzeugt“ versteckt: Die
-Module sind kommentiert, die Tests sind lesbar, und wer daran weiterarbeitet,
-soll das mit vollem Bild tun können.
-
-## Lizenz
-
-MIT – siehe [`LICENSE`](LICENSE).
+Fenstead hieß früher **Folio**. Die Umbenennung umfasst die ausführbare Datei, den Datenordner und die Exporte; eine vorhandene Folio-Bibliothek wird beim ersten Start übernommen. Der Quelltext wird bewusst nicht als „von einer KI erzeugt“ versteckt: Die Module sind kommentiert, die Tests sind lesbar, und wer daran arbeitet, soll das mit vollem Bild tun können.
