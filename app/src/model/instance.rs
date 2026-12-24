@@ -65,6 +65,8 @@ pub(crate) fn start(dir: &Path) -> Start {
 /// Bind a loopback listener, publish its port and hand every activation to
 /// `wake`. The port is chosen by the OS, so two data folders never collide.
 pub(crate) fn serve(dir: &Path, wake: impl Fn() + Send + 'static) -> Result<(), String> {
+    fs::create_dir_all(dir)
+        .map_err(|error| format!("{} could not be created: {error}", dir.display()))?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .map_err(|error| format!("no loopback socket: {error}"))?;
     let port = listener
@@ -157,6 +159,10 @@ fn handshake(mut stream: &TcpStream, token: &str) -> bool {
 }
 
 fn lock(dir: &Path) -> Result<Option<Guard>, String> {
+    // A fresh install starts with no data folder yet. Without it the lock
+    // file cannot be opened and two first starts would run unguarded.
+    fs::create_dir_all(dir)
+        .map_err(|error| format!("{} could not be created: {error}", dir.display()))?;
     let path = dir.join(LOCK_FILE);
     let file = fs::OpenOptions::new()
         .read(true)

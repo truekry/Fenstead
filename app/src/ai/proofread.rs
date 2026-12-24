@@ -118,10 +118,12 @@ pub fn apply_proofread_reply(paragraph: &str, reply: &str) -> String {
     text
 }
 
-/// True when `new` is the same words as `old` with at most two small,
-/// lowercase fixes. Proper nouns are never "corrected": a model that turns
-/// Cray into Cary is not proofreading. Punctuation-only changes are not
-/// applied either; the author's commas are not the model's business.
+/// True when `new` is the same words as `old` with at most two small, lowercase
+/// spelling fixes and up to six capitalization-only fixes (German nouns and
+/// sentence starts). Spelling changes to a word that starts uppercase are
+/// rejected: a model that turns Cray into Cary is not proofreading. Punctuation
+/// alone changes nothing either; the author's commas are not the model's
+/// business.
 fn minimal_edit(old: &str, new: &str) -> bool {
     fn words(text: &str) -> Vec<String> {
         text.split(|ch: char| !ch.is_alphanumeric())
@@ -134,32 +136,55 @@ fn minimal_edit(old: &str, new: &str) -> bool {
     if old_words.len() != new_words.len() || old_words.is_empty() {
         return false;
     }
-    let mut changed = 0usize;
+    let mut spelling_changes = 0usize;
+    let mut case_changes = 0usize;
     for (before, after) in old_words.iter().zip(new_words.iter()) {
         if before == after {
             continue;
         }
-        // Proper nouns and sentence-initial capitals stay untouched.
-        if before.chars().any(|ch| ch.is_uppercase()) || after.chars().any(|ch| ch.is_uppercase()) {
-            return false;
-        }
-        let before = before.to_lowercase();
-        let after = after.to_lowercase();
-        if before == after {
+        let lowered_before = before.to_lowercase();
+        let lowered_after = after.to_lowercase();
+        if lowered_before == lowered_after {
+            // Capitalization only, e.g. German "tür" -> "Tür". Only a
+            // lowercase word may gain a leading capital; a word that already
+            // starts uppercase is a name and stays untouched.
+            let mut before_chars = before.chars();
+            let mut after_chars = after.chars();
+            let (Some(first_before), Some(first_after)) =
+                (before_chars.next(), after_chars.next())
+            else {
+                return false;
+            };
+            if !first_before.is_lowercase()
+                || !first_after.is_uppercase()
+                || before_chars.ne(after_chars)
+            {
+                return false;
+            }
+            case_changes += 1;
+            if case_changes > 6 {
+                return false;
+            }
             continue;
         }
-        if before.chars().count().abs_diff(after.chars().count()) > 1 {
+        // Proper nouns and words that already carry capitals are never
+        // "corrected" by changing their spelling.
+        if before.chars().any(|ch| ch.is_uppercase()) || after.chars().any(|ch| ch.is_uppercase())
+        {
             return false;
         }
-        if edit_distance(&before, &after) > 2 {
+        if lowered_before.chars().count().abs_diff(lowered_after.chars().count()) > 1 {
             return false;
         }
-        changed += 1;
-        if changed > 2 {
+        if edit_distance(&lowered_before, &lowered_after) > 2 {
+            return false;
+        }
+        spelling_changes += 1;
+        if spelling_changes > 2 {
             return false;
         }
     }
-    changed > 0
+    spelling_changes + case_changes > 0
 }
 
 /// A small Levenshtein distance. Proofreading fixes are tiny; a whole-word
@@ -293,5 +318,24 @@ mod tests {
         let fixed = apply_proofread_reply(PARAGRAPH, reply);
         assert_eq!(fixed.matches("began").count(), 1);
         assert!(fixed.contains("began, slowly, to draw"));
+    }
+
+    #[test]
+    fn german_nouns_gain_their_capital_without_touching_names() {
+        let text = "Jule geht jeden abend zum nordwehr und prüfte die tür, und sie fragte sich wer den brief genommen hatte.";
+        let reply = "OLD: abend\nNEW: Abend\n\nOLD: nordwehr\nNEW: Nordwehr\n\nOLD: prüfte die tür\nNEW: prüfte die Tür\n\nOLD: fragte sich wer den brief\nNEW: fragte sich, wer den Brief";
+        let fixed = apply_proofread_reply(text, reply);
+        assert_eq!(
+            fixed,
+            "Jule geht jeden Abend zum Nordwehr und prüfte die Tür, und sie fragte sich, wer den Brief genommen hatte."
+        );
+        // A name is never lowercased or respelled; a lowercase name may gain
+        // its missing leading capital.
+        let names = "Mira traf wren okafor.";
+        let reply = "OLD: wren\nNEW: Wren\n\nOLD: okafor\nNEW: Okafor\n\nOLD: Mira\nNEW: mira";
+        assert_eq!(
+            apply_proofread_reply(names, reply),
+            "Mira traf Wren Okafor."
+        );
     }
 }

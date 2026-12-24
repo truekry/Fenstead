@@ -2,6 +2,7 @@
 
 use super::secrets::*;
 use super::*;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -470,4 +471,277 @@ fn a_new_data_folder_takes_the_old_folio_folder_with_it() {
     assert!(new.join("config.json").is_file(), "the data moved");
     assert!(!old.exists(), "the old folder is gone, not copied");
     let _ = fs::remove_dir_all(&base);
+}
+
+fn write_book_file(dir: &Path, file_name: &str, story: &Story) {
+    fs::create_dir_all(dir.join("stories")).expect("stories folder");
+    fs::write(
+        dir.join("stories").join(file_name),
+        serde_json::to_string_pretty(story).expect("story text"),
+    )
+    .expect("book file");
+}
+
+#[test]
+fn an_old_named_book_file_is_replaced_by_its_key_without_duplicating() {
+    let dir = temp_dir("old-name-edit");
+    let mut story = Library::sample().stories[0].clone();
+    let key = story.key.clone();
+    write_book_file(&dir, "7.json", &story);
+
+    let (mut library, mut store, _) = Store::open(&dir);
+    assert_eq!(library.stories.len(), 1);
+    story.chapters[0].body.push_str("\n\nA new line.");
+    library.stories[0].chapters[0].body = story.chapters[0].body.clone();
+    store.save(&library).expect("save the edited book");
+
+    assert!(dir.join("stories").join(format!("{key}.json")).is_file());
+    assert!(
+        !dir.join("stories").join("7.json").exists(),
+        "the old numeric file must be replaced by the keyed file"
+    );
+    let (again, _, _) = Store::open(&dir);
+    assert_eq!(again.stories.len(), 1, "the book must not appear twice");
+    assert_eq!(again.stories[0].chapters[0].body, library.stories[0].chapters[0].body);
+}
+
+#[test]
+fn deleting_a_book_loaded_from_an_old_file_removes_that_file() {
+    let dir = temp_dir("old-name-delete");
+    let story = Library::sample().stories[0].clone();
+    write_book_file(&dir, "7.json", &story);
+
+    let (mut library, mut store, _) = Store::open(&dir);
+    library.delete_story(&story.key).expect("delete story");
+    store.save(&library).expect("save after delete");
+
+    assert!(
+        !dir.join("stories").join("7.json").exists(),
+        "a deleted book must not come back from its old file"
+    );
+    let (again, _, _) = Store::open(&dir);
+    assert!(again.stories.is_empty());
+}
+
+#[test]
+fn duplicate_keys_in_memory_cannot_overwrite_the_saved_book() {
+    let dir = temp_dir("duplicate-save");
+    let original = Library::sample().stories[0].clone();
+    write_book_file(&dir, &format!("{}.json", original.key), &original);
+    let (mut library, mut store, _) = Store::open(&dir);
+    library.stories[0].title.push_str(" edited");
+    let mut other = original.clone();
+    other.title.push_str(" duplicate");
+    library.stories.push(other);
+    assert!(store.save(&library).is_err());
+    assert_eq!(Store::open(&dir).0.stories[0].title, original.title);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn duplicate_book_files_do_not_bring_back_a_second_copy() {
+    let dir = temp_dir("duplicate-key");
+    let mut first = Library::sample().stories[0].clone();
+    first.key = "AAAA".to_string();
+    first.created_at = 1;
+    let mut second = first.clone();
+    second.title = "A Second Copy".to_string();
+    second.chapters[0].body.push_str(" Second copy text.");
+    write_book_file(&dir, "AAAA.json", &first);
+    write_book_file(&dir, "BBBB.json", &second);
+
+    let (library, mut store, _) = Store::open(&dir);
+    assert_eq!(library.stories.len(), 2);
+    assert_eq!(library.stories[0].key, "AAAA", "the canonical file keeps its key");
+    assert_ne!(library.stories[1].key, "AAAA");
+    let second_key = library.stories[1].key.clone();
+    store.save(&library).expect("save both books");
+
+    assert!(!dir.join("stories").join("BBBB.json").exists());
+    assert!(dir.join("stories").join(format!("{second_key}.json")).is_file());
+    let (again, _, _) = Store::open(&dir);
+    assert_eq!(again.stories.len(), 2, "no third copy after reopening");
+    assert_eq!(again.stories[0].chapters[0].body, library.stories[0].chapters[0].body);
+    assert_eq!(again.stories[1].chapters[0].body, library.stories[1].chapters[0].body);
+}
+
+#[test]
+fn a_failed_book_write_keeps_the_old_named_file() {
+    let dir = temp_dir("failed-write");
+    let story = Library::sample().stories[0].clone();
+    let key = story.key.clone();
+    write_book_file(&dir, "7.json", &story);
+
+    let (mut library, mut store, _) = Store::open(&dir);
+    // A directory where the keyed book file belongs makes the write fail.
+    fs::create_dir(dir.join("stories").join(format!("{key}.json"))).expect("blocking folder");
+    library.stories[0].chapters[0].body.push_str("\n\nEdited.");
+    assert!(store.save(&library).is_err());
+    assert!(
+        dir.join("stories").join("7.json").is_file(),
+        "the only copy of the book must survive a failed save"
+    );
+}
+
+#[test]
+fn an_unreadable_config_is_kept_as_a_backup_and_the_books_still_load() {
+    let (dir, library, _) = migrated("invalid-config");
+    fs::write(dir.join("config.json"), [0xff, 0xfe, 0x00, 0x80]).expect("invalid utf-8 config");
+
+    let (loaded, mut store, report) = Store::open(&dir);
+    assert_eq!(loaded.stories.len(), library.stories.len());
+    assert!(report.warnings.iter().any(|w| w.contains("config.json")), "{:?}", report.warnings);
+    let backups = fs::read_dir(&dir)
+        .expect("data folder")
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("config.json.broken-"))
+        .count();
+    assert_eq!(backups, 1, "an unreadable config must be kept before it is replaced");
+    store.save(&loaded).expect("write a fresh config");
+    assert!(dir.join("config.json").is_file());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_locked_unreadable_config_is_kept_before_a_later_save_replaces_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (dir, library, _) = migrated("locked-config");
+    let holder = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(dir.join("config.json"))
+        .expect("lock config.json");
+
+    let (loaded, mut store, report) = Store::open(&dir);
+    assert_eq!(loaded.stories.len(), library.stories.len());
+    assert!(!report.warnings.is_empty());
+    // While the file is locked, a save must not write over it.
+    assert!(store.save(&loaded).is_err());
+    drop(holder);
+
+    store.save(&loaded).expect("save once the lock is gone");
+    let backups = fs::read_dir(&dir)
+        .expect("data folder")
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("config.json.broken-"))
+        .count();
+    assert_eq!(backups, 1, "the unreadable config must be kept before it is replaced");
+    assert!(dir.join("config.json").is_file());
+}
+
+#[test]
+fn a_plain_key_is_sealed_even_when_an_old_seal_is_present() {
+    let dir = temp_dir("plain-with-seal");
+    let source = temp_dir("plain-with-seal-source");
+    let foreign = seal_with(
+        &source,
+        "sk-other",
+        &Material {
+            machine: "another-machine".to_string(),
+            user: "someone".to_string(),
+        },
+    )
+    .expect("seal");
+    let config = serde_json::json!({
+        "version": 1,
+        "settings": {
+            "api_key": "sk-plain-new",
+            "api_key_sealed": foreign
+        }
+    });
+    fs::write(
+        dir.join("config.json"),
+        serde_json::to_string_pretty(&config).expect("config text"),
+    )
+    .expect("write the config");
+
+    let (library, _, _) = Store::open(&dir);
+    assert_eq!(library.settings.api_key, "sk-plain-new");
+    let text = fs::read_to_string(dir.join("config.json")).expect("config.json");
+    assert!(
+        !text.contains("sk-plain-new"),
+        "the plain key must be gone after the first start: {text}"
+    );
+    assert!(text.contains("api_key_sealed"), "{text}");
+
+    let (again, _, report) = Store::open(&dir);
+    assert_eq!(again.settings.api_key, "sk-plain-new", "the new seal opens on this machine");
+    assert!(!report.warnings.iter().any(|w| w == UNREADABLE), "{:?}", report.warnings);
+}
+
+#[test]
+fn an_unreadable_seal_keeps_the_configured_endpoint_and_model() {
+    let source = temp_dir("keep-endpoint-source");
+    let target = temp_dir("keep-endpoint-target");
+    let sealed = seal_with(
+        &source,
+        "sk-elsewhere",
+        &Material {
+            machine: "another-machine".to_string(),
+            user: "someone".to_string(),
+        },
+    )
+    .expect("seal");
+    let config = serde_json::json!({
+        "version": 1,
+        "settings": {
+            "base_url": "https://api.openai.com/v1",
+            "model": "gpt-4o-mini",
+            "context_limit": 8192,
+            "api_key_sealed": sealed
+        }
+    });
+    fs::write(
+        target.join("config.json"),
+        serde_json::to_string_pretty(&config).expect("config text"),
+    )
+    .expect("write the config");
+
+    let (library, mut store, report) = Store::open(&target);
+    assert!(report.warnings.iter().any(|w| w == UNREADABLE), "{:?}", report.warnings);
+    store.save(&library).expect("save");
+    let text = fs::read_to_string(target.join("config.json")).expect("config.json");
+    assert!(text.contains("https://api.openai.com/v1"), "{text}");
+    assert!(text.contains("gpt-4o-mini"), "{text}");
+    assert!(text.contains("\"context_limit\": 8192"), "{text}");
+}
+
+#[test]
+fn an_unchanged_key_does_not_rewrite_the_config_on_every_save() {
+    let dir = temp_dir("stable-seal");
+    let (mut library, mut store, _) = Store::open(&dir);
+    library.settings.api_key = "sk-keep-key".to_string();
+    store.save(&library).expect("first save");
+    let first = fs::read(dir.join("config.json")).expect("config.json");
+    store.save(&library).expect("second save");
+    let second = fs::read(dir.join("config.json")).expect("config.json");
+    assert_eq!(
+        first, second,
+        "an unchanged key must not seal a fresh nonce and rewrite config.json"
+    );
+    let (again, _, _) = Store::open(&dir);
+    assert_eq!(again.settings.api_key, "sk-keep-key");
+}
+
+#[test]
+fn a_story_with_an_invalid_key_is_not_written_outside_the_stories_folder() {
+    let dir = temp_dir("invalid-key");
+    let escape_name = format!("folio-escape-{}-{}", std::process::id(), timestamp_for_test());
+    let outside = dir.parent().expect("parent").join(&escape_name);
+    let _ = fs::remove_file(&outside);
+
+    let (mut library, mut store, _) = Store::open(&dir);
+    let mut story = Library::sample().stories[0].clone();
+    story.key = format!("../../{escape_name}");
+    library.stories.push(story);
+    assert!(store.save(&library).is_err(), "an invalid key must be refused");
+    assert!(!outside.exists(), "nothing may be written outside stories\\");
+}
+
+fn timestamp_for_test() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0)
 }

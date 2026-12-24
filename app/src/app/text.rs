@@ -231,18 +231,7 @@ pub(crate) fn draft_repeats_neighbour(
 }
 
 pub(crate) fn last_paragraph_range(body: &str) -> Option<Range<usize>> {
-    let trimmed = body.trim_end();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let start_byte = trimmed.rfind("\n\n").map(|i| i + 2).unwrap_or(0);
-    let start = trimmed[..start_byte].chars().count();
-    let end = trimmed.chars().count();
-    if start >= end {
-        None
-    } else {
-        Some(start..end)
-    }
+    paragraph_ranges(body).last().cloned()
 }
 
 /// Char ranges of every non-empty paragraph. A blank line separates

@@ -1,6 +1,7 @@
 //! Filling pages: the title page, the contents, the chapter text and the entry point.
 
 use super::*;
+use crate::model::RunFormat;
 
 /// One finished page: what is drawn on it, and where it can be clicked.
 #[derive(Default)]
@@ -28,6 +29,155 @@ pub(crate) struct Doc {
     cover: Option<Vec<u8>>,
     /// The cover's real pixel size, read from its JPEG header.
     cover_size: Option<(u32, u32)>,
+}
+
+#[derive(Clone)]
+struct Piece {
+    text: String,
+    format: RunFormat,
+}
+
+#[derive(Default)]
+struct ProseLine {
+    parts: Vec<Piece>,
+    width: f32,
+}
+
+impl ProseLine {
+    fn is_empty(&self) -> bool {
+        self.parts.is_empty()
+    }
+
+    fn push_text(&mut self, text: &str, format: RunFormat) {
+        if text.is_empty() {
+            return;
+        }
+        let width = measure(text, BODY_SIZE, face_for(format));
+        if let Some(last) = self.parts.last_mut() {
+            if last.format == format {
+                last.text.push_str(text);
+                self.width += width;
+                return;
+            }
+        }
+        self.parts.push(Piece {
+            text: text.to_string(),
+            format,
+        });
+        self.width += width;
+    }
+
+    fn push_char(&mut self, ch: char, format: RunFormat) {
+        let mut buffer = [0u8; 4];
+        let width = measure(ch.encode_utf8(&mut buffer), BODY_SIZE, face_for(format));
+        if let Some(last) = self.parts.last_mut() {
+            if last.format == format {
+                last.text.push(ch);
+                self.width += width;
+                return;
+            }
+        }
+        self.parts.push(Piece {
+            text: ch.to_string(),
+            format,
+        });
+        self.width += width;
+    }
+}
+
+fn face_for(format: RunFormat) -> Face {
+    match (format.bold, format.italic) {
+        (true, true) => Face::BoldItalic,
+        (true, false) => Face::Bold,
+        (false, true) => Face::Italic,
+        _ => Face::Roman,
+    }
+}
+
+fn append_word_char(word: &mut Vec<Piece>, ch: char, format: RunFormat) {
+    if let Some(last) = word.last_mut() {
+        if last.format == format {
+            last.text.push(ch);
+            return;
+        }
+    }
+    word.push(Piece {
+        text: ch.to_string(),
+        format,
+    });
+}
+
+fn paragraph_words(spans: &[RichSpan]) -> Vec<Vec<Piece>> {
+    let mut words = Vec::new();
+    let mut word: Vec<Piece> = Vec::new();
+    for span in spans {
+        for ch in span.text.chars() {
+            if ch.is_whitespace() {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            } else {
+                append_word_char(&mut word, ch, span.format);
+            }
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+fn pieces_width(parts: &[Piece]) -> f32 {
+    parts
+        .iter()
+        .map(|part| measure(&part.text, BODY_SIZE, face_for(part.format)))
+        .sum()
+}
+
+/// Wrap words that may each mix several formats. Spaces are one ordinary
+/// space, long words break by character without losing their styles.
+fn wrap_paragraph(words: &[Vec<Piece>]) -> Vec<ProseLine> {
+    let mut lines = Vec::new();
+    let mut current = ProseLine::default();
+    let max = text_width();
+    let space_w = measure(" ", BODY_SIZE, Face::Roman);
+    for word in words {
+        let word_width = pieces_width(word);
+        if !current.is_empty() {
+            if current.width + space_w + word_width <= max {
+                current.push_text(" ", RunFormat::default());
+                for part in word {
+                    current.push_text(&part.text, part.format);
+                }
+                continue;
+            }
+            lines.push(std::mem::take(&mut current));
+        }
+        if word_width <= max {
+            for part in word {
+                current.push_text(&part.text, part.format);
+            }
+            continue;
+        }
+        for part in word {
+            for ch in part.text.chars() {
+                let mut buffer = [0u8; 4];
+                let advance = measure(
+                    ch.encode_utf8(&mut buffer),
+                    BODY_SIZE,
+                    face_for(part.format),
+                );
+                if current.width + advance > max && !current.is_empty() {
+                    lines.push(std::mem::take(&mut current));
+                }
+                current.push_char(ch, part.format);
+            }
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
 }
 
 impl Doc {
@@ -107,151 +257,24 @@ impl Doc {
     }
 
     fn chapter_body(&mut self, body: &str, formats: &[crate::model::FormatRun]) {
-        let chars: Vec<char> = body.chars().collect();
-        for para_range in paragraph_ranges(body) {
-            // Build the word list for this paragraph, choosing the format at
-            // each word's first character.
-            #[derive(Clone)]
-            struct Word {
-                text: String,
-                format: crate::model::RunFormat,
-            }
-            fn face_for(format: crate::model::RunFormat) -> Face {
-                match (format.bold, format.italic) {
-                    (true, true) => Face::BoldItalic,
-                    (true, false) => Face::Bold,
-                    (false, true) => Face::Italic,
-                    _ => Face::Roman,
-                }
-            }
-
-            let para_start = para_range.start;
-            let para_end = para_range.end;
-            let para_chars = &chars[para_start..para_end];
-            let para_text: String = para_chars.iter().collect();
-
-            let has_format = (para_start..para_end).any(|i| {
-                crate::model::run_format_at(formats, i) != crate::model::RunFormat::default()
-            });
-            if !has_format {
-                let lines = wrap(&para_text, BODY_SIZE, text_width(), Face::Roman);
-                if lines.is_empty() {
-                    continue;
-                }
-                self.ensure(BODY_LEADING * 2.0);
-                for line in lines {
-                    self.ensure(BODY_LEADING);
-                    self.text_at(MARGIN_LEFT, self.y, BODY_SIZE, Face::Roman, &line);
-                    self.y -= BODY_LEADING;
-                }
-                self.y -= PARAGRAPH_GAP;
-                continue;
-            }
-
-            let mut items: Vec<Word> = Vec::new();
-            for wr in word_ranges(&para_text) {
-                let body_index = para_start + wr.start;
-                let format = crate::model::run_format_at(formats, body_index);
-                let text: String = para_chars[wr.start..wr.end].iter().collect();
-                items.push(Word { text, format });
-            }
-
-            // Wrap word by word, measuring each word with its own face.
-            let mut lines: Vec<Vec<Word>> = Vec::new();
-            let mut current: Vec<Word> = Vec::new();
-            let mut current_width: f32 = 0.0;
-            let space_w = measure(" ", BODY_SIZE, Face::Roman);
-            let max = text_width();
-
-            for word in items {
-                let face = face_for(word.format);
-                let word_width = measure(&word.text, BODY_SIZE, face);
-                if current.is_empty() {
-                    if word_width > max {
-                        // Break an over-long word by character, like `wrap` does.
-                        let mut chunk = String::new();
-                        let mut chunk_width = 0.0;
-                        for ch in word.text.chars() {
-                            let chw = measure(&ch.to_string(), BODY_SIZE, face);
-                            if chunk_width + chw > max && !chunk.is_empty() {
-                                lines.push(vec![Word {
-                                    text: std::mem::take(&mut chunk),
-                                    format: word.format,
-                                }]);
-                                chunk_width = 0.0;
-                            }
-                            chunk.push(ch);
-                            chunk_width += chw;
-                        }
-                        if !chunk.is_empty() {
-                            current.push(Word {
-                                text: chunk,
-                                format: word.format,
-                            });
-                            current_width = chunk_width;
-                        }
-                    } else {
-                        current.push(word);
-                        current_width = word_width;
-                    }
-                    continue;
-                }
-
-                if current_width + space_w + word_width <= max {
-                    current.push(word);
-                    current_width += space_w + word_width;
-                } else {
-                    lines.push(std::mem::take(&mut current));
-                    let face = face_for(word.format);
-                    let word_width = measure(&word.text, BODY_SIZE, face);
-                    if word_width > max {
-                        let mut chunk = String::new();
-                        let mut chunk_width = 0.0;
-                        for ch in word.text.chars() {
-                            let chw = measure(&ch.to_string(), BODY_SIZE, face);
-                            if chunk_width + chw > max && !chunk.is_empty() {
-                                lines.push(vec![Word {
-                                    text: std::mem::take(&mut chunk),
-                                    format: word.format,
-                                }]);
-                                chunk_width = 0.0;
-                            }
-                            chunk.push(ch);
-                            chunk_width += chw;
-                        }
-                        if !chunk.is_empty() {
-                            current.push(Word {
-                                text: chunk,
-                                format: word.format,
-                            });
-                            current_width = chunk_width;
-                        }
-                    } else {
-                        current.push(word);
-                        current_width = word_width;
-                    }
-                }
-            }
-            if !current.is_empty() {
-                lines.push(current);
-            }
-
+        for paragraph in rich_paragraphs(body, formats) {
+            let words = paragraph_words(&paragraph.spans);
+            let lines = wrap_paragraph(&words);
             if lines.is_empty() {
                 continue;
             }
-            // Keep the first two lines of a paragraph on the same page.
-            self.ensure(BODY_LEADING * 2.0);
-            for line in &lines {
-                self.ensure(BODY_LEADING);
-                let mut x = MARGIN_LEFT;
-                for (i, word) in line.iter().enumerate() {
-                    if i > 0 {
-                        x += measure(" ", BODY_SIZE, Face::Roman);
-                    }
-                    let face = face_for(word.format);
-                    self.text_at(x, self.y, BODY_SIZE, face, &word.text);
-                    if word.format.underline {
-                        let width = measure(&word.text, BODY_SIZE, face);
+            for (index, line) in lines.iter().enumerate() {
+                self.ensure_prose_line(index, lines.len());
+                let mut x = if paragraph.centered {
+                    ((PAGE_WIDTH - line.width) / 2.0).max(MARGIN_LEFT)
+                } else {
+                    MARGIN_LEFT
+                };
+                for part in &line.parts {
+                    let face = face_for(part.format);
+                    let width = measure(&part.text, BODY_SIZE, face);
+                    self.text_at(x, self.y, BODY_SIZE, face, &part.text);
+                    if part.format.underline {
                         self.ops.extend_from_slice(
                             format!(
                                 "0 g 0.7 w {x:.2} {:.2} m {:.2} {:.2} l S\n",
@@ -262,12 +285,24 @@ impl Doc {
                             .as_bytes(),
                         );
                     }
-                    x += measure(&word.text, BODY_SIZE, face);
+                    x += width;
                 }
                 self.y -= BODY_LEADING;
             }
             self.y -= PARAGRAPH_GAP;
         }
+    }
+
+    // Keep both the first and last pair together. Three lines must stay together.
+    fn ensure_prose_line(&mut self, index: usize, total: usize) {
+        let needed = if index == 0 && total == 3 {
+            3
+        } else if (index == 0 && total > 1) || index + 2 == total {
+            2
+        } else {
+            1
+        };
+        self.ensure(BODY_LEADING * needed as f32);
     }
 
     fn ensure(&mut self, height: f32) {
@@ -458,7 +493,11 @@ pub(crate) fn assemble(
     let page_object = |index: usize| 8 + index * 2;
     let outline_root = 8 + pages.len() * 2;
     let outline_first = outline_root + 1;
-    let link_start = outline_first + outline.len();
+    let link_start = if outline.is_empty() {
+        outline_root
+    } else {
+        outline_first + outline.len()
+    };
     let mut link_numbers = Vec::with_capacity(pages.len());
     let mut next_link = link_start;
     for page in pages {
@@ -691,4 +730,273 @@ pub fn story_pdf_with_cover(story: &Story, cover: Option<&[u8]>) -> Vec<u8> {
         )
     }));
     doc.finish(&outline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_break_never_isolates_the_last_line() {
+        for (total, remaining, before_break) in [(3, 2, 0), (4, 3, 2), (5, 4, 3)] {
+            let mut doc = Doc::new("Test");
+            doc.y = MARGIN_BOTTOM + BODY_LEADING * remaining as f32 + 0.1;
+            for i in 0..total {
+                let old_y = doc.y;
+                doc.ensure_prose_line(i, total);
+                assert_eq!(doc.y > old_y, i == before_break);
+                doc.y -= BODY_LEADING;
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_outline_still_numbers_links_and_cover_without_gaps() {
+        let pages = vec![Page {
+            ops: b"q Q\n".to_vec(),
+            links: vec![Link {
+                page: 0,
+                x0: 10.0,
+                y0: 20.0,
+                x1: 30.0,
+                y1: 40.0,
+            }],
+        }];
+        let jpeg = b"\xFF\xD8\xFF\xD9";
+        let bytes = assemble("Title", &pages, &[], Some((&jpeg[..], (2, 2))));
+        let text = String::from_utf8_lossy(&bytes);
+
+        assert!(!text.contains("/Type /Outlines"));
+        assert!(text.contains("/Subtype /Link"));
+        assert!(text.contains("/Subtype /Image"));
+        // Object numbers are consecutive: 1..=11 (cover image is object 11).
+        assert!(text.contains("11 0 obj"));
+        assert!(text.contains("/Size 12"));
+        assert!(bytes.ends_with(b"%%EOF\n"));
+
+        // Every xref entry except object 0 must point at its own "N 0 obj".
+        let xref_at = text.find("xref\n0 ").expect("xref");
+        let mut lines = text[xref_at..].lines().skip(3);
+        for expected in 1..=11 {
+            let line = lines.next().expect("xref line");
+            let offset: usize = line[..10].parse().expect("offset");
+            let starts = format!("{expected} 0 obj\n");
+            assert!(
+                bytes[offset..].starts_with(starts.as_bytes()),
+                "object {expected} does not start at {offset}"
+            );
+        }
+    }
+
+    #[derive(Clone)]
+    struct TextDraw {
+        text: String,
+        face: &'static str,
+        x: f32,
+        y: f32,
+    }
+
+    fn text_draws(ops: &[u8]) -> Vec<TextDraw> {
+        let ops = String::from_utf8_lossy(ops);
+        let mut draws = Vec::new();
+        for line in ops.lines() {
+            if !line.starts_with("BT /") || !line.ends_with(") Tj ET") {
+                continue;
+            }
+            let open = line.find(" (").expect("text start");
+            let close = line.rfind(") Tj ET").expect("text end");
+            let tokens: Vec<&str> = line[..open].split_whitespace().collect();
+            let face = match tokens[1] {
+                "/F1" => "Roman",
+                "/F2" => "Bold",
+                "/F3" => "Italic",
+                "/F4" => "BoldItalic",
+                other => panic!("unexpected font {other}"),
+            };
+            let x = tokens[8].parse().expect("x");
+            let y = tokens[9].parse().expect("y");
+            let text = line[open + 2..close]
+                .replace("\\(", "(")
+                .replace("\\)", ")")
+                .replace("\\\\", "\\");
+            draws.push(TextDraw { text, face, x, y });
+        }
+        draws
+    }
+
+    /// Runs on one baseline, in drawing order.
+    fn drawn_lines(draws: Vec<TextDraw>) -> Vec<Vec<TextDraw>> {
+        let mut lines: Vec<Vec<TextDraw>> = Vec::new();
+        for draw in draws {
+            if let Some(last) = lines.last() {
+                if let Some(first) = last.first() {
+                    if (first.y - draw.y).abs() < 0.001 {
+                        lines.last_mut().unwrap().push(draw);
+                        continue;
+                    }
+                }
+            }
+            lines.push(vec![draw]);
+        }
+        lines
+    }
+
+    fn line_text(line: &[TextDraw]) -> String {
+        line.iter().map(|draw| draw.text.as_str()).collect()
+    }
+
+    fn line_width(line: &[TextDraw]) -> f32 {
+        line.iter()
+            .map(|draw| {
+                let face = match draw.face {
+                    "Roman" => Face::Roman,
+                    "Bold" => Face::Bold,
+                    "Italic" => Face::Italic,
+                    _ => Face::BoldItalic,
+                };
+                measure(&draw.text, BODY_SIZE, face)
+            })
+            .sum()
+    }
+
+    fn underlines(ops: &[u8]) -> Vec<(f32, f32, f32)> {
+        let ops = String::from_utf8_lossy(ops);
+        ops.lines()
+            .filter(|line| line.starts_with("0 g 0.7 w ") && line.ends_with(" l S"))
+            .map(|line| {
+                let tokens: Vec<&str> = line.split_whitespace().collect();
+                (
+                    tokens[4].parse().expect("start x"),
+                    tokens[7].parse().expect("end x"),
+                    tokens[5].parse().expect("y"),
+                )
+            })
+            .collect()
+    }
+
+    fn word<'a>(draws: &'a [TextDraw], wanted: &str) -> &'a TextDraw {
+        draws
+            .iter()
+            .find(|draw| draw.text.split_whitespace().any(|word| word == wanted))
+            .unwrap_or_else(|| panic!("no drawn word {wanted:?}"))
+    }
+
+    #[test]
+    fn inline_styles_mark_only_the_tagged_words() {
+        let mut doc = Doc::new("Test");
+        doc.chapter_body(
+            "See [i]dinokm[/i], [i]drem[/i] and [i]lok[/i] with [u]underline[/u] now.",
+            &[],
+        );
+        let draws = text_draws(&doc.ops);
+        assert_eq!(word(&draws, "dinokm").face, "Italic");
+        assert_eq!(word(&draws, "drem").face, "Italic");
+        assert_eq!(word(&draws, "lok").face, "Italic");
+        assert_eq!(word(&draws, ",").face, "Roman");
+        assert_eq!(word(&draws, "and").face, "Roman");
+        assert_eq!(word(&draws, "with").face, "Roman");
+        assert_eq!(word(&draws, "now.").face, "Roman");
+
+        let underline = word(&draws, "underline");
+        assert_eq!(underline.face, "Roman");
+        let marks = underlines(&doc.ops);
+        assert_eq!(marks.len(), 1);
+        assert!((marks[0].0 - underline.x).abs() < 0.02);
+        let width = measure("underline", BODY_SIZE, Face::Roman);
+        assert!((marks[0].1 - (underline.x + width)).abs() < 0.02);
+        assert!((marks[0].2 - (underline.y - 2.0)).abs() < 0.02);
+    }
+
+    #[test]
+    fn underlines_cover_exactly_the_marked_part_of_a_word() {
+        let mut doc = Doc::new("Test");
+        doc.chapter_body("x[u]under[/u]lined", &[]);
+        let draws = text_draws(&doc.ops);
+        let marked = word(&draws, "under");
+        let plain = word(&draws, "lined");
+        assert_eq!(marked.face, "Roman");
+        assert_eq!(plain.face, "Roman");
+        let marks = underlines(&doc.ops);
+        assert_eq!(marks.len(), 1);
+        assert!((marks[0].0 - marked.x).abs() < 0.02);
+        let width = measure("under", BODY_SIZE, Face::Roman);
+        assert!((marks[0].1 - (marked.x + width)).abs() < 0.02);
+        assert!((marks[0].1 - plain.x).abs() < 0.02);
+    }
+
+    #[test]
+    fn centered_paragraphs_keep_mixed_styles_and_blank_lines_separate_them() {
+        let mut doc = Doc::new("Test");
+        doc.chapter_body(
+            "Plain line one\nsoft line two\n\n[center]Centered [b]bold[/b] text[/center]\n\nPlain end",
+            &[],
+        );
+        let lines = drawn_lines(text_draws(&doc.ops));
+        assert_eq!(lines.len(), 3);
+        assert_eq!(line_text(&lines[0]), "Plain line one soft line two");
+        assert!((lines[0][0].x - MARGIN_LEFT).abs() < 0.02);
+        assert_eq!(line_text(&lines[1]), "Centered bold text");
+        assert_eq!(word(&lines[1], "bold").face, "Bold");
+        assert_eq!(word(&lines[1], "Centered").face, "Roman");
+        let width = line_width(&lines[1]);
+        let expected_x = (PAGE_WIDTH - width) / 2.0;
+        assert!(expected_x > MARGIN_LEFT);
+        assert!((lines[1][0].x - expected_x).abs() < 0.02);
+        assert!((lines[1][0].x + width / 2.0 - PAGE_WIDTH / 2.0).abs() < 0.05);
+        assert_eq!(line_text(&lines[2]), "Plain end");
+        assert!((lines[2][0].x - MARGIN_LEFT).abs() < 0.02);
+        assert!(lines[0][0].y - lines[1][0].y > BODY_LEADING + 1.0);
+        assert!(lines[1][0].y - lines[2][0].y > BODY_LEADING + 1.0);
+    }
+
+    #[test]
+    fn long_mixed_style_words_wrap_by_character_inside_the_margin() {
+        let bold_run = "B".repeat(80);
+        let italic_run = "I".repeat(80);
+        let underlined_run = "U".repeat(80);
+        let body = format!("Vor [b]{bold_run}[/b][i]{italic_run}[/i][u]{underlined_run}[/u] Nach");
+        let mut doc = Doc::new("Test");
+        doc.chapter_body(&body, &[]);
+        let draws = text_draws(&doc.ops);
+        let lines = drawn_lines(draws.clone());
+        assert!(lines.len() >= 4, "the long word must wrap over lines");
+        for line in &lines {
+            let width = line_width(line);
+            assert!(
+                width <= text_width() + 0.05,
+                "line is {width} wide: {:?}",
+                line_text(line)
+            );
+            assert!(line[0].x >= MARGIN_LEFT - 0.01);
+            assert!(line[0].x + width <= PAGE_WIDTH - MARGIN_RIGHT + 0.05);
+        }
+        let joined: String = lines.iter().map(|line| line_text(line)).collect();
+        let expected = format!("Vor{bold_run}{italic_run}{underlined_run}Nach");
+        assert_eq!(joined.split_whitespace().collect::<String>(), expected);
+        for draw in &draws {
+            if draw.text.chars().all(|c| c == 'B') {
+                assert_eq!(draw.face, "Bold");
+            } else if draw.text.chars().all(|c| c == 'I') {
+                assert_eq!(draw.face, "Italic");
+            } else if draw.text.chars().all(|c| c == 'U') {
+                assert_eq!(draw.face, "Roman");
+            }
+        }
+        let marks = underlines(&doc.ops);
+        assert!(
+            marks.len() >= 2,
+            "underline must continue across wrapped lines"
+        );
+        for (start, end, y) in marks {
+            let marked: Vec<&TextDraw> = draws
+                .iter()
+                .filter(|draw| draw.text.chars().all(|c| c == 'U'))
+                .collect();
+            assert!(marked.iter().any(|draw| {
+                (draw.y - 2.0 - y).abs() < 0.02
+                    && (draw.x - start).abs() < 0.02
+                    && (draw.x + measure(&draw.text, BODY_SIZE, Face::Roman) - end).abs() < 0.02
+            }));
+        }
+    }
 }

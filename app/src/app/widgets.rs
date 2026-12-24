@@ -148,7 +148,11 @@ pub(crate) fn prompt_layout_card(
                 ui.label(
                     RichText::new(&size.line)
                         .size(9.0)
-                        .color(if size.tight { C::amber() } else { C::muted() }),
+                        .color(if size.tight {
+                            theme::amber_text()
+                        } else {
+                            C::muted()
+                        }),
                 )
                 .on_hover_text(&size.detail);
                 if let Some(note) = &size.note {
@@ -393,7 +397,7 @@ pub(crate) fn summary_merge_card(ui: &mut Ui, prompts: &mut PromptSettings) -> b
                         .color(C::ink()),
                 );
                 if edited {
-                    ui.label(RichText::new("edited").size(9.0).color(C::accent()));
+                    ui.label(RichText::new("edited").size(9.0).color(C::accent_deep()));
                 }
             });
             ui.label(
@@ -467,7 +471,7 @@ pub(crate) fn prompt_card(ui: &mut Ui, kind: ai::PromptKind, prompts: &mut Promp
                         .color(C::ink()),
                 );
                 if kind.is_edited(prompts) {
-                    ui.label(RichText::new("edited").size(9.0).color(C::accent()));
+                    ui.label(RichText::new("edited").size(9.0).color(C::accent_deep()));
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -675,12 +679,11 @@ pub(crate) fn steering_bar(
             let ctrl_enter = output.response.has_focus()
                 && ui.input(|i| i.modifiers.command && i.key_pressed(Key::Enter));
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                // The hint is long and must never widen the bar past the
-                // window; the full sentence stays on hover.
-                ui.add(Label::new(RichText::new(hint).size(8.5).color(C::muted())).truncate())
-                    .on_hover_text(hint);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let row_width = ui.available_width();
+            ui.allocate_ui_with_layout(
+                Vec2::new(row_width, 28.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
                     if streaming {
                         let stop = Button::new(
                             RichText::new("Stop")
@@ -710,8 +713,22 @@ pub(crate) fn steering_bar(
                             action = Some(SteeringAction::Continue);
                         }
                     }
-                });
-            });
+                    // The hint gets only the room the button leaves, so it can
+                    // never be drawn underneath the button in a narrow editor.
+                    let room = ui.available_width();
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(room, 18.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(
+                                Label::new(RichText::new(hint).size(8.5).color(C::muted()))
+                                    .truncate(),
+                            )
+                            .on_hover_text(hint);
+                        },
+                    );
+                },
+            );
             if ctrl_enter && !busy && !streaming {
                 action = Some(SteeringAction::Continue);
             }
@@ -790,7 +807,7 @@ pub(crate) fn draft_block(
                 ui.label(
                     RichText::new("Stopped early — you can keep what is here.")
                         .size(10.5)
-                        .color(C::amber()),
+                        .color(theme::amber_text()),
                 );
             }
             ui.add_space(8.0);
@@ -1153,15 +1170,14 @@ pub(crate) fn chapter_row(
     response.on_hover_text(state)
 }
 
-/// One lorebook entry in the right-hand desk. Like the story and chapter rows,
-/// the card senses clicks so that a right-click can open its menu. `matched` is
-/// the word that pulled the entry into the current chapter, if any.
+/// A 3:2 preview. The editor keeps the full text, including paragraph breaks.
 pub(crate) fn lore_card(
     ui: &mut Ui,
     entry: &LoreEntry,
     matched: Option<&str>,
     focused: bool,
 ) -> Response {
+    let height = ui.available_width() * 2.0 / 3.0;
     Frame::NONE
         .fill(if focused { C::accent_soft() } else { C::card() })
         .stroke(Stroke::new(
@@ -1169,18 +1185,17 @@ pub(crate) fn lore_card(
             if focused { C::accent() } else { C::line() },
         ))
         .corner_radius(theme::radius(11))
-        .inner_margin(Margin::symmetric(11, 8))
+        .inner_margin(Margin::symmetric(15, 13))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.set_height(height - 28.0);
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.spacing_mut().item_spacing.y = 7.0;
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&entry.name)
-                        .font(serif_id(15.5))
-                        .color(C::ink()),
-                );
-                pill(ui, &entry.category, C::ink_soft(), C::soft());
+                ui.spacing_mut().item_spacing.x = 5.0;
+                pill(ui, &truncate(&entry.category, 12), C::accent_deep(), C::accent_soft());
                 if entry.invented {
-                    pill(ui, "invented", C::amber(), C::amber_soft()).on_hover_text(
+                    pill(ui, "invented", theme::amber_text(), C::amber_soft()).on_hover_text(
                         "Proposed by the assistant at your request; not taken from a chapter",
                     );
                 }
@@ -1192,32 +1207,40 @@ pub(crate) fn lore_card(
                         .on_hover_text(format!("“{term}” appears in this chapter"));
                 }
             });
-            if !entry.aliases.trim().is_empty() {
-                ui.label(
-                    RichText::new(format!("also {}", entry.aliases.trim()))
-                        .size(9.5)
-                        .italics()
-                        .color(C::muted()),
-                );
-            }
-            if !entry.triggers.trim().is_empty() {
-                ui.label(
-                    RichText::new(format!("triggers: {}", entry.triggers.trim()))
-                        .size(9.5)
-                        .color(C::hint()),
-                );
-            }
-            ui.label(
-                RichText::new(&entry.description)
-                    .size(11.5)
-                    .color(C::ink_soft())
-                    .line_height(Some(16.0)),
+            let mut title = egui::text::LayoutJob::simple(
+                entry.name.trim().to_owned(), serif_id(18.0), C::ink(), ui.available_width(),
             );
+            title.wrap.max_rows = 2;
+            // egui columns justify wrapped labels, stretching short title lines.
+            ui.label(ui.fonts(|fonts| fonts.layout_job(title)));
+            let details = [("Also", &entry.aliases), ("Triggers", &entry.triggers)];
+            let footer = details.iter().filter(|(_, s)| !s.trim().is_empty()).count() as f32 * 18.0;
+            let mut preview = egui::text::LayoutJob::simple(
+                entry.description.split_whitespace().collect::<Vec<_>>().join(" "),
+                FontId::proportional(13.0),
+                C::ink_soft(),
+                ui.available_width(),
+            );
+            preview.sections[0].format.line_height = Some(18.0);
+            preview.wrap.max_rows = ((ui.available_height() - footer - 6.0) / 18.0).max(1.0) as usize;
+            let preview = ui.fonts(|fonts| fonts.layout_job(preview));
+            ui.add(Label::new(preview).show_tooltip_when_elided(false));
+            if footer > 0.0 {
+                ui.add_space((ui.available_height() - footer).max(0.0));
+                ui.spacing_mut().item_spacing.y = 3.0;
+                for (label, text) in details {
+                    if !text.trim().is_empty() {
+                        let text = format!("{label}: {}", text.trim());
+                        ui.add(Label::new(RichText::new(text).size(11.0).color(C::muted())).truncate());
+                    }
+                }
+            }
         })
         .response
         // A bare Frame senses hovering only, and egui reports a right-click just
         // for widgets that sense clicks. Without this the menu could never open.
         .interact(Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
 }
 
 pub(crate) fn avatar(ui: &mut Ui, letter: &str, user: bool) {
@@ -1385,7 +1408,7 @@ pub(crate) fn assistant_proposal_card(
                                 suggestion.missing.trim()
                             ))
                             .size(9.5)
-                            .color(C::amber()),
+                            .color(theme::amber_text()),
                         );
                     }
                     ui.add_space(3.0);
@@ -1427,7 +1450,7 @@ pub(crate) fn assistant_proposal_card(
                     );
                     ui.horizontal_wrapped(|ui| {
                         pill(ui, &suggestion.category, C::ink_soft(), C::card());
-                        pill(ui, "invented", C::amber(), C::amber_soft());
+                        pill(ui, "invented", theme::amber_text(), C::amber_soft());
                         if !suggestion.aliases.trim().is_empty() {
                             ui.label(
                                 RichText::new(format!("also: {}", suggestion.aliases.trim()))
@@ -1452,7 +1475,7 @@ pub(crate) fn assistant_proposal_card(
                                 suggestion.missing.trim()
                             ))
                             .size(9.5)
-                            .color(C::amber()),
+                            .color(theme::amber_text()),
                         );
                     }
                     ui.add_space(3.0);

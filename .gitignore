@@ -11,6 +11,10 @@ Desktop.ini
 .DS_Store
 
 # Local scratch (screenshots, archives, logs)
+/review/
+/archive/
+/summary.md
+/Tests.md
 *.log
 *.zip
 

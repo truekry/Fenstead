@@ -131,10 +131,10 @@ impl FolioApp {
                         ui.add_space(6.0);
                         if !on_title && !creating && !editing {
                             let color = if self.dirty { C::amber() } else { C::muted() };
+                            ui.label(RichText::new(save_text).size(10.5).color(C::muted()));
                             let (dot_rect, _) =
                                 ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
                             ui.painter().circle_filled(dot_rect.center(), 3.0, color);
-                            ui.label(RichText::new(save_text).size(10.5).color(C::muted()));
                             ui.add_space(12.0);
                             ui.separator();
                             ui.add_space(12.0);

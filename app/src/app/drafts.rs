@@ -297,6 +297,15 @@ impl FolioApp {
     /// The author accepted the assistant's offer. A summary starts the normal
     /// summary run; a lore proposal is written into the lorebook now.
     pub(crate) fn accept_assistant_proposal(&mut self) {
+        let needs_job_slot = self
+            .assistant_proposal
+            .as_ref()
+            .is_some_and(|proposal| matches!(&proposal.action, ai::AssistantAction::Summary));
+        if needs_job_slot && self.job.is_some() {
+            // Keep the proposal: the summary cannot start while another reply runs.
+            self.notify("Wait for the current reply to finish first.", false);
+            return;
+        }
         let Some(proposal) = self.assistant_proposal.take() else {
             return;
         };
@@ -366,6 +375,11 @@ impl FolioApp {
 
     /// Ask the same question again, without adding it to the chat twice.
     pub(crate) fn retry_assistant_proposal(&mut self) {
+        if self.job.is_some() {
+            // Keep the proposal so Retry can run once the current reply is done.
+            self.notify("Wait for the current reply to finish first.", false);
+            return;
+        }
         let Some(proposal) = self.assistant_proposal.take() else {
             return;
         };
@@ -534,6 +548,20 @@ impl FolioApp {
             .gen_run
             .as_ref()
             .is_some_and(|run| run.story_id == story_id && run.chapter_id == chapter_id);
+        // Stop a running prose or chapter request for this chapter right away.
+        // Dropping the job ends the stream now, even while the planning step
+        // has no live draft yet.
+        let running_here = self.job.as_ref().is_some_and(|job| {
+            job.story_id == story_id
+                && job.chapter_id == chapter_id
+                && (matches!(&job.kind, JobKind::GenerateChapter { .. })
+                    || matches!(&job.kind, JobKind::Action(action) if action.is_prose()))
+        });
+        if running_here {
+            if let Some(job) = self.job.take() {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+        }
         if self
             .draft_live
             .as_ref()
@@ -541,16 +569,6 @@ impl FolioApp {
         {
             self.draft_live = None;
             self.draft_error = None;
-            // If the job is still running, stop it; its text has no home now.
-            if self
-                .job
-                .as_ref()
-                .is_some_and(|job| job.story_id == story_id && job.chapter_id == chapter_id)
-            {
-                if let Some(job) = self.job.as_ref() {
-                    job.cancel.store(true, Ordering::Relaxed);
-                }
-            }
             had = true;
         }
         if let Some(chapter) = self
@@ -586,6 +604,12 @@ impl FolioApp {
     }
 
     pub(crate) fn retry_draft(&mut self, story_id: String, chapter_id: String) {
+        if self.job.is_some() {
+            // Keep the waiting draft: Retry must not discard it before the
+            // new request can even start.
+            self.notify("Wait for the current reply to finish first.", false);
+            return;
+        }
         let action = self
             .library
             .story(&story_id)
@@ -652,13 +676,33 @@ impl FolioApp {
         if !running {
             return;
         }
-        if let Some(job) = self.job.as_ref() {
+        // Drop the job now: a quiet endpoint may not answer the cancel flag for
+        // a while, and the author asked to stop. The text mirrored into the
+        // live draft becomes the waiting draft, so Accept, Retry and Delete
+        // are available at once.
+        if let Some(job) = self.job.take() {
             job.cancel.store(true, Ordering::Relaxed);
         }
-        if let Some(live) = self.draft_live.as_mut() {
+        let mut kept = false;
+        if let Some(live) = self.draft_live.take() {
             if live.story_id == story_id && live.chapter_id == chapter_id {
-                live.draft.stopped = true;
+                let mut draft = live.draft;
+                draft.stopped = true;
+                if let Some(chapter) = self
+                    .library
+                    .story_mut(&story_id)
+                    .and_then(|story| story.chapter_mut(&chapter_id))
+                {
+                    chapter.draft = Some(draft);
+                    kept = true;
+                }
+            } else {
+                self.draft_live = Some(live);
             }
+        }
+        if kept {
+            self.draft_error = None;
+            self.mark_dirty();
         }
         self.notify("Stopping the draft — the text so far is kept.", false);
     }
@@ -679,12 +723,28 @@ impl FolioApp {
             .job
             .as_ref()
             .is_some_and(|job| matches!(job.kind, JobKind::Proofread { .. }));
-        if let Some(job) = self.job.as_ref() {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
-        if !proofread {
+        if proofread {
+            // Drop the job so a pass that finished at the same moment cannot
+            // still change the chapter after Stop.
+            if let Some(job) = self.job.take() {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+        } else {
+            // Drop the job now and put the text that arrived into the chat, so
+            // Stop takes effect even while the endpoint is quiet.
+            let partial = self.job.take().map(|job| {
+                job.cancel.store(true, Ordering::Relaxed);
+                (
+                    job.story_id.clone(),
+                    job.chapter_id.clone(),
+                    job.stream.text.clone(),
+                )
+            });
             self.assistant_ask.clear();
             self.assistant_proposal = None;
+            if let Some((job_story, job_chapter, partial)) = partial {
+                self.apply_chat_reply(&job_story, &job_chapter, partial);
+            }
         }
         self.notify(
             if proofread {
@@ -705,7 +765,7 @@ impl FolioApp {
         if !running {
             return;
         }
-        if let Some(job) = self.job.as_ref() {
+        if let Some(job) = self.job.take() {
             job.cancel.store(true, Ordering::Relaxed);
         }
         self.notify("Stopping the check — the chapter stays unchanged.", false);
@@ -831,6 +891,7 @@ impl FolioApp {
         }
         let old = chapter.body.clone();
         let title = chapter.title.clone();
+        let after = text.clone();
         chapter.set_body(text);
         self.editor_selection = None;
         self.pending_selection = None;
@@ -839,7 +900,11 @@ impl FolioApp {
             format!("Spelling and grammar checked for “{title}”."),
             ReplaceUndo {
                 story_id,
-                chapters: vec![(chapter_id, old)],
+                chapters: vec![ReplaceChange {
+                    chapter_id,
+                    before: old,
+                    after,
+                }],
             },
         );
     }

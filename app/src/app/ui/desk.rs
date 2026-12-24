@@ -179,6 +179,9 @@ impl FolioApp {
             },
             None => String::new(),
         };
+        let other_chapter = self.job.as_ref().is_some_and(|job| {
+            job.story_id != story_id || job.chapter_id != chapter_id
+        });
         let mut do_copy: Option<String> = None;
         let mut want_clear = false;
         let mut want_pop = false;
@@ -192,7 +195,7 @@ impl FolioApp {
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     if demo {
-                        pill(ui, "Demo writer", C::amber(), C::amber_soft());
+                        pill(ui, "Demo writer", theme::amber_text(), C::amber_soft());
                     } else {
                         pill(ui, &truncate(&model_label, 22), C::green(), C::green_soft());
                     }
@@ -306,7 +309,11 @@ impl FolioApp {
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if demo {
-                                ui.label(RichText::new("offline demo").size(8.5).color(C::amber()));
+                                ui.label(
+                                    RichText::new("offline demo")
+                                        .size(8.5)
+                                        .color(theme::amber_text()),
+                                );
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if chat_stop {
@@ -409,7 +416,7 @@ impl FolioApp {
                                         .color(C::muted()),
                                 );
                                 if message.demo {
-                                    pill(ui, "demo answer", C::amber(), C::amber_soft());
+                                    pill(ui, "demo answer", theme::amber_text(), C::amber_soft());
                                 }
                                 if can_pop && index + 1 == messages.len() {
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -489,6 +496,9 @@ impl FolioApp {
                         .inner_margin(Margin::symmetric(11, 9))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
+                            if other_chapter {
+                                ui.weak("Running in another chapter");
+                            }
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(

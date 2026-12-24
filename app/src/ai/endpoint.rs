@@ -284,10 +284,21 @@ pub(crate) fn error_detail(status: u16, body: &str) -> String {
     let parsed = serde_json::from_str::<Value>(body).ok();
     let message = parsed
         .as_ref()
-        .and_then(|v| v["error"]["message"].as_str())
-        .or_else(|| parsed.as_ref().and_then(|v| v["message"].as_str()))
-        .unwrap_or(body);
-    format!("HTTP {status}: {}", trim_chars(message.trim(), 300))
+        .and_then(|v| {
+            v["error"]["message"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .or_else(|| v["message"].as_str())
+                .or_else(|| v["detail"].as_str())
+        })
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| body.trim());
+    if message.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        format!("HTTP {status}: {}", trim_chars(message, 300))
+    }
 }
 
 pub fn test_endpoint(settings: &AiSettings) -> Result<String, String> {

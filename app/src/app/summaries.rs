@@ -11,6 +11,8 @@ impl FolioApp {
             self.notify("Wait for the current reply to finish first.", false);
             return;
         }
+        // A manual summarize is never the run that starts a chapter afterwards.
+        self.generate_after_summaries = false;
         let window = self.library.settings.recent_window();
         let Some(story) = self.library.stories.get(story_index) else {
             return;

@@ -136,7 +136,7 @@ pub fn plan_prompt(
     }
     rest.push_str("Then put a line \"ENDING: <one sentence: what is settled or decided by the end of this chapter>\".\n");
     rest.push_str(&format!(
-        "Then return exactly {blocks} numbered lines, one beat per block. No prose, no\nother headings, no explanation.\n"
+        "Then return exactly {blocks} numbered lines in total (1 to {blocks}), one beat per\nblock. Do not add extra lines or split a beat across lines. Keep each beat to\none short sentence of at most 25 words: one concrete action or discovery. No\nprose, no other headings, no explanation.\n"
     ));
     if blocks <= 1 {
         rest.push_str("The single beat must carry the whole chapter: open the scene, follow the\ncomplication, and deliver the ending. It must end the chapter on a settled\nline, not on a new turn, a question or a cliffhanger.\n");
@@ -190,9 +190,9 @@ pub fn block_prompt(
     ));
     let last = block + 1 >= plan.len().max(1);
     let task = if last && opening {
-        "Write the whole chapter: open the scene, follow the plan and deliver the\nchapter ending above on a settled line. Nothing new begins after it."
+        "Write the whole chapter: open the scene, follow the plan and deliver the\nchapter ending above on a settled line. Nothing new begins after it. Stop before\nthe next action starts: the last sentence states a completed outcome or\ndecision."
     } else if last {
-        "This is the closing block. Nothing new begins: show the consequence landing\nand end on a finished line. Do not end on an action in progress, a new\nquestion or a cliffhanger."
+        "This is the closing block. Nothing new begins: show the consequence landing\nand end on a finished line. Do not end on an action in progress, a new\nquestion or a cliffhanger. Stop before the next action starts: the last\nsentence states a completed outcome or decision, not something beginning."
     } else if opening {
         "Open the chapter and end on a turn the next block can continue."
     } else {
@@ -336,7 +336,7 @@ pub fn parse_plan(text: &str, blocks: usize) -> Plan {
         if heading == "PLAN" || heading == "CHAPTER PLAN" {
             continue;
         }
-        beats.push(cap_chars(strip_marker(line), 240));
+        beats.push(cap_chars(strip_marker(line), 400));
     }
     if beats.is_empty() {
         beats = generic_beats(blocks);
@@ -348,7 +348,7 @@ pub fn parse_plan(text: &str, blocks: usize) -> Plan {
         let extra = beats.split_off(blocks);
         if let Some(last) = beats.last_mut() {
             for beat in extra {
-                *last = cap_chars(&format!("{last} {beat}"), 240);
+                *last = cap_chars(&format!("{last} {beat}"), 400);
             }
         }
     }
@@ -358,7 +358,7 @@ pub fn parse_plan(text: &str, blocks: usize) -> Plan {
         beats: beats
             .into_iter()
             .enumerate()
-            .map(|(index, beat)| cap_chars(&format!("{}. {}", index + 1, beat), 240))
+            .map(|(index, beat)| cap_chars(&format!("{}. {}", index + 1, beat), 400))
             .collect(),
     }
 }
@@ -507,11 +507,11 @@ mod tests {
         assert_eq!(many.beats[0], "1. One.");
         assert_eq!(many.beats[1], "2. Two. Three. Four.");
         let long = parse_plan(
-            &format!("1. {}\n2. {}", "x".repeat(300), "y".repeat(300)),
+            &format!("1. {}\n2. {}", "x".repeat(500), "y".repeat(500)),
             2,
         );
-        assert!(long.beats[0].chars().count() <= 240);
-        assert!(long.beats[1].chars().count() <= 240);
+        assert_eq!(long.beats[0].chars().count(), 400);
+        assert_eq!(long.beats[1].chars().count(), 400);
     }
 
     #[test]
@@ -599,6 +599,19 @@ mod tests {
         let nearly_done = "word ".repeat(1950);
         assert_eq!(block_target(&settings, 2000, &nearly_done), 120);
         assert_eq!(block_target(&settings, 500, ""), 500);
+    }
+
+    #[test]
+    fn plan_prompt_asks_for_short_beats() {
+        let library = Library::sample();
+        let story = &library.stories[0];
+        let settings = AiSettings::default();
+        let prompt = plan_prompt(story, &settings, None, 2000, 2, "");
+        assert!(prompt.contains("one short sentence of at"), "{prompt}");
+        assert!(
+            prompt.contains("25 words: one concrete action or discovery"),
+            "{prompt}"
+        );
     }
 
     #[test]

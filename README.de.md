@@ -2,7 +2,7 @@
 
 [English documentation](README.md)
 
-![Version](https://img.shields.io/badge/version-0.5.1-blue)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Plattform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![Lizenz](https://img.shields.io/badge/license-MIT-green)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
@@ -21,20 +21,18 @@ Rust-Programm (egui/eframe) für Windows.
 
 ## Was Fenstead ist
 
-Fenstead ist kein Textverarbeitungsprogramm und kein Chatfenster, sondern ein
-Schreibtisch für Prosa: Links liegen die Geschichten und Kapitel, in der Mitte
-das offene Kapitel, rechts der KI-Partner und das Lorebook. Die KI schreibt
-nicht in den Kapiteltext hinein, sondern liefert einen **Entwurf**, den der
-Autor annimmt oder verwirft. Nichts ändert sich am Manuskript, was nicht
-ausdrücklich angenommen wurde.
+In der Bibliothek wählst du eine Geschichte. Auf der Schreibseite liegen links
+die Kapitel, in der Mitte der Text und rechts der KI-Chat. Die KI liefert einen
+**Entwurf**, den du annehmen oder verwerfen kannst. Das Lorebook hat eine
+eigene Seite mit Karten im Format 3:2. Ein Klick öffnet den vollständigen
+Eintrag, ein Rechtsklick das Menü zum Anheften, Bearbeiten oder Löschen.
 
 Die App läuft ohne Konto und ohne Cloud. Sie spricht mit jeder
 OpenAI-kompatiblen API – einem lokalen Modell im Heimnetz genauso wie einem
 entfernten Dienst. Ohne eingerichteten Endpunkt schreibt ein Demo-Autor, damit
 sich alles ausprobieren lässt.
 
-**Status:** Version 0.5.1 – eine frühe, benutzbare Fassung. Die Bibliothek und
-alle Funktionen sind vorhanden; Änderungen werden automatisch gespeichert.
+**Version 1.0.0** speichert Änderungen automatisch.
 
 ### Warum der neue Name
 
@@ -43,6 +41,30 @@ und Websites belegt, deshalb wurde sie in **Fenstead** umbenannt, um nicht unter
 einem bereits vergebenen Namen zu erscheinen. Die Umbenennung umfasst auch die
 EXE, den Datenordner und die Exporte; eine vorhandene Folio-Bibliothek wird beim
 ersten Start übernommen.
+
+## Neu in 1.0.0
+
+- **Lorebook.** Die Karten behalten beim Vergrößern und Verkleinern das Format
+  3:2. Lange Beschreibungen lassen sich im Editor scrollen, während Speichern
+  und Abbrechen sichtbar bleiben.
+- **KI-Texte.** Bei bekanntem Kontextfenster bekommen generierte Kapitelblöcke
+  ein eigenes Antwortbudget passend zum Wortziel. Für normale Schreibaufträge
+  bleibt das eingestellte Limit erhalten. Die Standardprompts geben genauer vor,
+  wie die KI Passagen erweitert, Verneinungen in Zusammenfassungen erhält und
+  bestehende Lorebook-Einträge um neue Fakten ergänzt.
+- **Speichern und Wiederherstellen.** Scheitert das Speichern beim Schließen,
+  kannst du weiterarbeiten oder ungesicherte Änderungen ausdrücklich verwerfen.
+  Vor dem Löschen eines Buchs sichert Fenstead eine Kopie im Papierkorb.
+  Beschädigte Papierkorbdateien bleiben als Sicherung erhalten.
+- **Schreiben.** Beim Rückgängigmachen einer Ersetzung oder Korrektur bleiben
+  nachträglich bearbeitete Kapitel erhalten. Nach einem Stopp kannst du den
+  empfangenen Entwurf prüfen. Fortschritt und Fehler gehören zum jeweiligen Kapitel.
+- **Export.** Lange Wörter bleiben innerhalb der PDF-Seitenränder. DOCX und EPUB
+  filtern ungültige XML-Zeichen. Textdateien lassen sich auch bei 100 oder mehr
+  Kapiteln in der richtigen Reihenfolge sortieren. PDF, Word und EPUB setzen
+  `[b]`, `[i]`, `[u]` und `[center]` im Satz und über ganze Zeilen um; TXT
+  entfernt die Tags. Vor dem Überschreiben prüft Fenstead die aktive Geschichte
+  und die Zieldateien erneut.
 
 ## Neu in 0.5.1
 
@@ -242,7 +264,16 @@ die vorherige Wartungsrunde.
   eine Word-Datei (`.docx`), ein EPUB-Buch (`.epub`) oder eine Textdatei pro
   Kapitel. Das Verzeichnis wird beim Export als eine Zeile pro Kapitel
   geschrieben; Seitenzahlen überlassen wir Word, OpenOffice oder dem Reader,
-  weil dort paginiert wird.
+  weil dort paginiert wird. Im PDF erscheinen Zeichen außerhalb von WinAnsi
+  (etwa Emojis) als `?`. Für solche Texte eignen sich DOCX und EPUB.
+  PDF, Word und EPUB erkennen `[center]`, `[b]`, `[i]` und `[u]`, auch
+  verschachtelt und mitten im Satz. Aus `[i]dinokm[/i], [i]drem[/i] and
+  [i]lok[/i] werden drei kursiv gesetzte Wörter mit normaler Interpunktion.
+  `[center]` zentriert den Absatz. TXT entfernt die erkannten Tags und behält
+  nur den lesbaren Text. Unbekannte Klammern wie `[Notiz]` bleiben erhalten.
+  Textdateien heißen beispielsweise `Buch_01_Ankunft.txt`. Ab 100 Kapiteln
+  beginnt die Nummerierung mit `001`. Ein neuer Zielordner verhindert, dass
+  sich alte und neue Exporte mit unterschiedlicher Nummerierung vermischen.
 - **Jeder OpenAI-kompatible Endpunkt.** Lokal oder entfernt. Die Lampe in der
   oberen Leiste zeigt, ob er antwortet, welches Modell läuft und wie groß sein
   Kontextfenster ist. Ohne Endpunkt hält ein Demo-Autor die App nutzbar.
@@ -252,7 +283,7 @@ die vorherige Wartungsrunde.
 
 ## Download
 
-`Fenstead-0.5.1.exe` ist eine portable Windows-Anwendung – doppelklicken, keine
+`Fenstead-1.0.0.exe` ist eine portable Windows-Anwendung – doppelklicken, keine
 Installation. Die Datei ist nicht signiert, Windows SmartScreen fragt beim
 ersten Start deshalb möglicherweise nach.
 
@@ -300,7 +331,7 @@ cd app
 cargo test
 ```
 
-Die reguläre Suite umfasst 394 Offline-Tests. Weitere 16 Tests sind optional.
+Die reguläre Windows-Suite umfasst 543 Offline-Tests. Weitere 19 Tests sind optional.
 Der folgende Befehl prüft Zusammenfassungen und Lorebook mit zwei erfundenen
 deutschen Kapiteln. Dazu wird ein lokaler OpenAI-kompatibler Endpunkt benötigt,
 der mindestens 32.768 Kontexttokens meldet.
@@ -345,7 +376,7 @@ app/
 ├── build.rs        Icon und Versionsdaten in die EXE
 ├── Cargo.toml
 └── Cargo.lock
-dist/               lokale Release-Builds (in dieser Kopie nicht vorhanden)
+dist/               lokale Release-Builds (nicht im Repository)
 ```
 
 Jedes Untermodul bringt einen eigenen `impl`-Block für den Fensterzustand mit

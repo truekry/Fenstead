@@ -194,11 +194,17 @@ impl FolioApp {
             self.generate_open = false;
             return;
         }
+        self.generate_missing.clear();
         self.begin_chapter_generation();
     }
 
     /// Write the missing summaries, then start the generation on its own.
     pub(crate) fn summarize_before_generation(&mut self) {
+        if self.job.is_some() {
+            // Keep the missing list: the window can ask again once the reply is done.
+            self.notify("Wait for the current reply to finish first.", false);
+            return;
+        }
         let ids = std::mem::take(&mut self.generate_missing);
         let Some(story) = self.library.stories.get(self.active_story) else {
             return;
@@ -350,8 +356,9 @@ impl FolioApp {
             let Some(story) = self.library.story(&run.story_id) else {
                 return;
             };
-            let settings = self.library.settings.clone();
+            let mut settings = self.library.settings.clone();
             let words = ai::block_target(&settings, run.words, &run.text);
+            ai::reserve_chapter_reply(&mut settings, words);
             let prompt = ai::block_prompt(
                 story,
                 &settings,
@@ -529,6 +536,10 @@ impl FolioApp {
             return;
         }
         let Some(run) = self.gen_run.as_ref() else {
+            self.notify(
+                "This draft can no longer be resumed. Delete it and generate the chapter again.",
+                false,
+            );
             return;
         };
         let (story_id, chapter_id) = (run.story_id.clone(), run.chapter_id.clone());
@@ -600,7 +611,10 @@ impl FolioApp {
             .as_ref()
             .is_some_and(|job| job.story_id == run.story_id && job.chapter_id == run.chapter_id);
         if belongs {
-            if let Some(job) = self.job.as_ref() {
+            // Dropping the job stops the worker now; waiting for a quiet
+            // endpoint to answer the cancel flag would leave a dead Stop
+            // button on screen.
+            if let Some(job) = self.job.take() {
                 job.cancel.store(true, Ordering::Relaxed);
             }
         }
@@ -622,6 +636,25 @@ impl FolioApp {
             "Stopping the chapter — the finished blocks are kept.",
             false,
         );
+    }
+
+    /// The state a cancelled chapter request leaves behind: the finished
+    /// blocks stay as a stopped draft and the half-written block is dropped.
+    pub(crate) fn cancelled_generation(&mut self) {
+        self.draft_live = None;
+        if let Some(run) = self.gen_run.as_ref() {
+            let (story_id, chapter_id) = (run.story_id.clone(), run.chapter_id.clone());
+            let finished = run.text.clone();
+            if let Some(draft) = self
+                .library
+                .story_mut(&story_id)
+                .and_then(|story| story.chapter_mut(&chapter_id))
+                .and_then(|chapter| chapter.draft.as_mut())
+            {
+                draft.text = finished;
+                draft.stopped = true;
+            }
+        }
     }
 
     /// A failed or empty reply leaves the finished blocks for Retry, never the

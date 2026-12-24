@@ -3,6 +3,14 @@
 use super::*;
 
 impl FolioApp {
+    /// The author explicitly chose to close despite the failed save: drop the
+    /// unsaved state and let the window close on the next close request.
+    pub(crate) fn close_discarding_unsaved(&mut self, ctx: &egui::Context) {
+        self.dirty = false;
+        self.confirm = None;
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
     pub(crate) fn confirm_window(&mut self, ctx: &egui::Context) {
         let Some(confirm) = self.confirm.clone() else {
             return;
@@ -125,6 +133,16 @@ impl FolioApp {
                         "Empty bin",
                         true,
                     ),
+                    Confirm::CloseUnsaved { error } => (
+                        "UNSAVED CHANGES",
+                        "Close without saving?".to_string(),
+                        format!(
+                            "The last save failed: {error} If you close now, the changes made since the last successful save are lost."
+                        ),
+                        "Keep editing",
+                        "Close anyway",
+                        true,
+                    ),
                     Confirm::Replace {
                         query,
                         replacement,
@@ -179,6 +197,9 @@ impl FolioApp {
                 };
                 let note = match &confirm {
                     Confirm::EmptyTrash { .. } => "This cannot be undone.",
+                    Confirm::CloseUnsaved { .. } => {
+                        "Keep editing to try saving again. Your files still hold the last successful save."
+                    }
                     Confirm::Chat { .. } => {
                         "This cannot be undone. The chapter and its summary stay exactly as they are."
                     }
@@ -306,6 +327,7 @@ impl FolioApp {
                     ..
                 } => self.replace_in_book(&query, &replacement, match_case, whole_word, chapter_id),
                 Confirm::EmptyTrash { .. } => self.empty_trash_now(),
+                Confirm::CloseUnsaved { .. } => self.close_discarding_unsaved(ctx),
             }
             // A handler may need the confirmation to start its work; once it
             // has run, the dialog must close even if the handler forgot.

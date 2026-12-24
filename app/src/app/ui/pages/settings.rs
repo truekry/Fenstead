@@ -82,7 +82,11 @@ fn look_card(ui: &mut Ui, look: crate::theme::Look, selected: bool) -> Response 
                             .size(11.0)
                             .strong()
                             .color(if selected {
-                                palette.accent
+                                if look.is_dark() {
+                                    palette.accent_deep
+                                } else {
+                                    palette.accent
+                                }
                             } else {
                                 palette.ink
                             }),
@@ -162,7 +166,9 @@ fn build_stamp() -> String {
 
 /// The width a full slider may use beside the category rail in this window.
 fn sampling_width(ui: &Ui) -> f32 {
-    (ui.ctx().screen_rect().width() - 360.0).clamp(220.0, 820.0)
+    (ui.ctx().screen_rect().width() - 360.0)
+        .clamp(220.0, 820.0)
+        .min(ui.available_width())
 }
 
 /// A label, its current value and a full-width slider underneath — the shape
@@ -278,6 +284,7 @@ impl FolioApp {
                 ui.separator();
                 ui.add_space(10.0);
 
+                let page_right = ui.max_rect().right();
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(220.0);
@@ -323,13 +330,18 @@ impl FolioApp {
                     ui.add_space(18.0);
                     ui.separator();
                     ui.add_space(12.0);
+                    // The content column may use what the page leaves beside the
+                    // rail, up to 820. Without the cap the inner max width grows
+                    // past the window at 1040 px and clips fields and prompts.
+                    let remaining = (page_right - ui.cursor().left()).max(240.0);
 
                     ScrollArea::vertical()
                         .id_salt("settings-page-scroll")
+                        .max_width(remaining)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
-                            ui.set_max_width(820.0);
+                            ui.set_max_width(ui.available_width().min(820.0));
                             match section {
                                 SettingsSection::General => settings_head(
                                     ui,

@@ -312,6 +312,7 @@ impl FolioApp {
         self.export_name = name;
         if changed || cancel_overwrite {
             self.export_existing = None;
+            self.export_existing_stamps = None;
         }
         if choose {
             let start = PathBuf::from(self.export_dir.trim());
@@ -321,6 +322,7 @@ impl FolioApp {
             {
                 self.export_dir = picked.display().to_string();
                 self.export_existing = None;
+                self.export_existing_stamps = None;
             }
         }
         if run {

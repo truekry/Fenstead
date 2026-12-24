@@ -350,6 +350,9 @@ fn the_lore_prompt_lists_the_entries_and_the_passage() {
         "{prompt}"
     );
     assert!(prompt.contains("TARGET:"), "{prompt}");
+    // Existing entries travel with enough of their description that the model
+    // can avoid repeating a fact the entry already states.
+    assert!(prompt.contains("cannot measure."), "{prompt}");
 }
 
 #[test]
@@ -1077,4 +1080,91 @@ fn lore_sources_keep_facts_beyond_the_old_limits() {
         assert!(prompt.contains("START_MARK") && prompt.contains("END_MARK"));
         assert!(prompt.contains("TRIGGERS:"));
     }
+}
+
+#[test]
+fn a_default_elaboration_gets_a_length_range_and_a_custom_one_stays_untouched() {
+    let library = Library::sample();
+    let story = &library.stories[0];
+    let chapter = &story.chapters[1];
+    let passage = "Unter einer Bohle vor dem Pumpenhaus entdeckte sie den versiegelten Brief mit der Nummer 731. Auf dem Umschlag stand in blauer Tinte: Erst bei Sonnenaufgang öffnen. Sie durfte ihn nicht eher aufbrechen.";
+    let settings = AiSettings::default();
+    let prompt = chat_prompt(story, chapter, Action::Elaborate, "", passage, &settings);
+    assert!(
+        prompt.contains("at least 48 and at most 80 words"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("do not invent new objects"), "{prompt}");
+
+    // A custom instruction keeps its own wording and length control.
+    let mut custom = AiSettings::default();
+    custom.prompts.elaborate.text = "Make the scene three times as long.".to_string();
+    let prompt = chat_prompt(story, chapter, Action::Elaborate, "", passage, &custom);
+    assert!(
+        prompt.contains("Make the scene three times as long."),
+        "{prompt}"
+    );
+    assert!(
+        !prompt.contains("at least 48 and at most 80 words"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("do not invent new objects"), "{prompt}");
+
+    // An explicit word target still travels with the built-in text.
+    let mut explicit = AiSettings::default();
+    explicit.prompts.elaborate.words = Some(60);
+    let prompt = chat_prompt(story, chapter, Action::Elaborate, "", passage, &explicit);
+    assert!(prompt.contains("Answer in at most 60 words."), "{prompt}");
+    assert!(
+        !prompt.contains("at least 48 and at most 80 words"),
+        "{prompt}"
+    );
+
+    // Zero switches the length request off entirely.
+    let mut off = AiSettings::default();
+    off.prompts.elaborate.words = Some(0);
+    let prompt = chat_prompt(story, chapter, Action::Elaborate, "", passage, &off);
+    assert!(!prompt.contains("at least 48 and at most 80 words"), "{prompt}");
+    assert!(!prompt.contains("Answer in at most"), "{prompt}");
+}
+
+#[test]
+fn the_summary_frames_keep_negations_and_allow_a_short_name() {
+    let library = Library::sample();
+    let story = &library.stories[0];
+    let chapter = &story.chapters[1];
+    let settings = AiSettings::default();
+    let prompt = single_summary(story, chapter, &settings);
+    assert!(prompt.contains("Keep negations and absences exact"), "{prompt}");
+    assert!(
+        prompt.contains("after the first full name, the first name or the nickname"),
+        "{prompt}"
+    );
+    assert!(
+        SUMMARY_SYSTEM_PROMPT.contains("negations and absences exact"),
+        "{SUMMARY_SYSTEM_PROMPT}"
+    );
+}
+
+#[test]
+fn the_assistant_frame_forbids_copying_the_old_lore_description() {
+    let library = Library::sample();
+    let story = &library.stories[0];
+    let chapter = &story.chapters[1];
+    let prompt = chat_prompt(
+        story,
+        chapter,
+        Action::Brainstorm,
+        "Add what this chapter says about Mira.",
+        "",
+        &AiSettings::default(),
+    );
+    assert!(
+        prompt.contains("never repeat facts the existing entry already states"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("copy nothing from the LOREBOOK block into TEXT"),
+        "{prompt}"
+    );
 }

@@ -126,7 +126,7 @@ impl FolioApp {
         crate::crash::note("startup");
         let screenshot_mode = shot.is_some();
         let mut cover_dir = None;
-        let (mut library, store, load_report) = if shot.is_some() {
+        let (mut library, mut store, mut load_report) = if shot.is_some() {
             // A screenshot may use the local test bench read-only: set
             // FENSTEAD_DATA_DIR. Without it the built-in sample keeps the check
             // stable and independent of the author's library.
@@ -325,15 +325,20 @@ impl FolioApp {
         let debug_page = debug_page_for(&debug_view);
         let debug_tab = debug_tab_for(&debug_view);
         let trash_open = trash_open_for(&debug_view);
-        let trash = store
-            .as_ref()
-            .map(|store| super::stories::load_trash(store.dir()))
-            .unwrap_or_default();
-        let trash_next_id = trash
-            .iter()
-            .map(|item| item.id().saturating_add(1))
-            .max()
-            .unwrap_or(1);
+        let loaded_trash = match store.as_ref() {
+            Some(store) => super::stories::load_trash(store.dir(), &library),
+            None => super::stories::LoadedTrash::default(),
+        };
+        if loaded_trash.unbacked {
+            if let Some(store) = store.as_mut() {
+                store.mark_trash_unbacked();
+            }
+        }
+        load_report.warnings.extend(loaded_trash.warnings);
+        let trash = loaded_trash.items;
+        // Count ids before reconciliation filtered stale entries too, so a
+        // new delete never reuses an id still lying in trash.json.
+        let trash_next_id = loaded_trash.next_id.max(1);
         let debug_section = debug_section_for(&debug_view);
         let mut app = Self {
             library,
@@ -435,6 +440,7 @@ impl FolioApp {
             export_name,
             export_names: HashMap::new(),
             export_existing: None,
+            export_existing_stamps: None,
             export_status: None,
             export_written: None,
         };
@@ -628,9 +634,10 @@ impl FolioApp {
                 .library
                 .stories
                 .get(app.active_story)
-                .and_then(|story| story.lore.get(3))
+                .and_then(|story| story.lore.last())
             {
                 app.lore_focus = Some(entry.key.clone());
+                app.lore_scroll = true;
             }
         }
         if debug_view == "lore-editor" {
@@ -946,7 +953,9 @@ impl FolioApp {
                 let name = app.export_file_stem();
                 let _ = crate::model::export_chapters(&story, &name, &dir);
                 let targets = export_targets(&story, &name, &dir, app.export_kind);
-                app.export_existing = Some(existing_names(&targets));
+                let existing = existing_files(&targets);
+                app.export_existing = Some(existing.iter().map(|file| file.name.clone()).collect());
+                app.export_existing_stamps = Some(existing);
             }
         }
         if debug_view == "export-pdf" || debug_view == "export-done" {
@@ -1347,17 +1356,63 @@ carrying the smell of cold iron, and the house settled around her as if it had b
         if self.shot.is_some() {
             return;
         }
+        let Some(dir) = self.store.as_ref().map(|store| store.dir().to_path_buf()) else {
+            return;
+        };
+        // A bin file that could not be read at startup is kept aside first;
+        // otherwise a fresh bin could replace its only copy. With a deletion
+        // pending this must happen before any book file may go; with none the
+        // story edits can still be saved and the bin retried afterwards.
+        let unbacked = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.trash_unbacked());
+        if unbacked && !self.trash.is_empty() {
+            if let Err(error) = super::stories::keep_unbacked_trash(&dir) {
+                self.save_retry_at = Some(Instant::now() + Duration::from_secs(5));
+                self.notify(error, true);
+                return;
+            }
+            if let Some(store) = self.store.as_mut() {
+                store.clear_trash_unbacked();
+            }
+        }
+        // A deleted book must be safe in trash.json before the save may remove
+        // its file. A restored book must be safe in the library before the
+        // final bin drops its copy. The first write keeps both sides: every
+        // item from the bin on disk plus every new item from memory.
+        if let Err(error) = super::stories::protect_trash_for_save(&dir, &self.trash) {
+            self.save_retry_at = Some(Instant::now() + Duration::from_secs(5));
+            self.notify(error, true);
+            return;
+        }
         let result = match self.store.as_mut() {
             Some(store) => store.save(&self.library),
             None => return,
         };
         match result {
             Ok(()) => {
+                if self
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| store.trash_unbacked())
+                {
+                    if let Err(error) = super::stories::keep_unbacked_trash(&dir) {
+                        self.save_retry_at = Some(Instant::now() + Duration::from_secs(5));
+                        self.notify(error, true);
+                        return;
+                    }
+                    if let Some(store) = self.store.as_mut() {
+                        store.clear_trash_unbacked();
+                    }
+                }
+                if let Err(error) = super::stories::save_trash(&dir, &self.trash) {
+                    self.save_retry_at = Some(Instant::now() + Duration::from_secs(5));
+                    self.notify(error, true);
+                    return;
+                }
                 self.dirty = false;
                 self.save_retry_at = None;
-                if let Some(dir) = self.store.as_ref().map(|store| store.dir().to_path_buf()) {
-                    super::stories::save_trash(&dir, &self.trash);
-                }
             }
             Err(errors) => {
                 self.save_retry_at = Some(Instant::now() + Duration::from_secs(5));

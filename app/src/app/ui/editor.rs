@@ -94,33 +94,33 @@ impl FolioApp {
                 let mut formats = chapter.formats.clone();
                 let original_formats = formats.clone();
                 let stats = text_stats(&body);
-                // What the draft block should show right now: the live one
-                // while it grows, otherwise the saved draft under this chapter.
-                let generating = self.job.as_ref().is_some_and(|job| {
-                    matches!(job.kind, JobKind::GenerateChapter { .. })
-                });
-                let prose_streaming = generating
-                    || self.job.as_ref().is_some_and(
-                        |job| matches!(&job.kind, JobKind::Action(action) if action.is_prose()),
-                    );
+                // What the draft block should show right now: the chapter's
+                // own live draft, own stream and own error, otherwise its
+                // saved draft. Another chapter's job never leaks in here.
+                let view = draft_view(
+                    self.job.as_ref(),
+                    self.draft_live.as_ref(),
+                    self.gen_run.as_ref(),
+                    chapter.draft.as_ref(),
+                    self.draft_error.as_deref(),
+                    &story_id,
+                    &chapter_id,
+                );
                 let busy = self.job.is_some();
-                let live_match = self
-                    .draft_live
-                    .as_ref()
-                    .filter(|live| live.story_id == story_id && live.chapter_id == chapter_id);
-                let (draft_shown, draft_error, draft_streaming) = match live_match {
-                    Some(live) => (
-                        Some(live.draft.clone()),
-                        self.draft_error.clone(),
-                        prose_streaming,
-                    ),
-                    // The plan has no text to stream, but Stop must stay reachable.
-                    None => (
-                        chapter.draft.clone(),
-                        self.draft_error.clone(),
-                        generating,
-                    ),
+                let draft_shown = if view.live {
+                    self.draft_live
+                        .as_ref()
+                        .filter(|live| live.story_id == story_id && live.chapter_id == chapter_id)
+                        .map(|live| live.draft.clone())
+                } else {
+                    chapter.draft.clone()
                 };
+                let draft_error = if view.error {
+                    self.draft_error.clone()
+                } else {
+                    None
+                };
+                let draft_streaming = view.streaming;
                 let gen_progress = self
                     .gen_run
                     .as_ref()
@@ -327,8 +327,13 @@ impl FolioApp {
                             self.editor_pending_format,
                             crate::model::FormatAttr::Italic,
                         );
-                        let b = Button::new(RichText::new("I").size(10.5).italics().color(C::ink_soft()))
-                            .fill(if active { C::line() } else { C::soft() })
+                        let b = Button::new(
+                            RichText::new("I")
+                                .font(writing_id(12.0))
+                                .italics()
+                                .color(C::ink_soft()),
+                        )
+                        .fill(if active { C::line() } else { C::soft() })
                             .stroke(Stroke::new(1.0_f32, C::line()))
                             .corner_radius(theme::radius(8))
                             .min_size(Vec2::new(0.0, 24.0));

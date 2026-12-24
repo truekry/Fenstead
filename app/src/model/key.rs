@@ -66,10 +66,19 @@ pub fn lore_key(story_key: &str, number: u32) -> String {
 /// kept; missing or duplicated ones are filled in order. Old files therefore
 /// survive the change without losing their numeric ids or their content.
 pub fn ensure_library_keys(library: &mut Library) {
-    let mut used_story_keys = HashSet::new();
+    // Every valid key is reserved before a missing one is filled in, so a
+    // generated key can never take the key of a later story that already has
+    // one (which would rename that story's file for nothing).
+    let mut taken = HashSet::new();
+    for story in &library.stories {
+        if is_story_key(&story.key) {
+            taken.insert(story.key.clone());
+        }
+    }
+    let mut kept = HashSet::new();
     for (index, story) in library.stories.iter_mut().enumerate() {
         let old_key = story.key.clone();
-        if !is_story_key(&story.key) || used_story_keys.contains(&story.key) {
+        if !is_story_key(&old_key) || !kept.insert(old_key.clone()) {
             // Old stories have no creation time; their position in the file is
             // a stable seed, so a half-finished migration produces the same
             // key again.
@@ -78,15 +87,81 @@ pub fn ensure_library_keys(library: &mut Library) {
             } else {
                 story.created_at
             };
-            story.key = unique_story_key(&story.title, seed, &used_story_keys);
+            story.key = unique_story_key(&story.title, seed, &taken);
+            taken.insert(story.key.clone());
         }
-        used_story_keys.insert(story.key.clone());
         if !old_key.is_empty() && old_key != story.key {
             remap_item_keys(story, &old_key);
         }
         ensure_chapter_keys(story);
         ensure_lore_keys(story);
     }
+}
+
+/// Give a restored story a fresh key when its old one is no longer free, so
+/// two books never write to the same file.
+pub(crate) fn rekey_story(story: &mut Story, used: &HashSet<String>) {
+    let old_key = story.key.clone();
+    let seed = if story.created_at == 0 {
+        used.len() as u64
+    } else {
+        story.created_at
+    };
+    story.key = unique_story_key(&story.title, seed, used);
+    if !old_key.is_empty() && old_key != story.key {
+        remap_item_keys(story, &old_key);
+    }
+    ensure_chapter_keys(story);
+    ensure_lore_keys(story);
+}
+
+/// A restored chapter whose key is already used gets the next free number.
+pub(crate) fn rekey_chapter(story: &mut Story, chapter: &mut Chapter) {
+    let key = story.key.clone();
+    let mut used: HashSet<String> = story.chapters.iter().map(|c| c.key.clone()).collect();
+    let start = story.next_chapter.max(1);
+    let Some(number) = free_number(&used, |n| chapter_key(&key, n), start) else {
+        return;
+    };
+    chapter.key = chapter_key(&key, number);
+    used.insert(chapter.key.clone());
+    story.next_chapter =
+        free_number(&used, |n| chapter_key(&key, n), scroll_number(number)).unwrap_or(1);
+}
+
+/// The lore counterpart of [`rekey_chapter`].
+pub(crate) fn rekey_lore(story: &mut Story, entry: &mut LoreEntry) {
+    let key = story.key.clone();
+    let mut used: HashSet<String> = story.lore.iter().map(|e| e.key.clone()).collect();
+    let start = story.next_lore.max(1);
+    let Some(number) = free_number(&used, |n| lore_key(&key, n), start) else {
+        return;
+    };
+    entry.key = lore_key(&key, number);
+    used.insert(entry.key.clone());
+    story.next_lore = free_number(&used, |n| lore_key(&key, n), scroll_number(number)).unwrap_or(1);
+}
+
+fn scroll_number(number: u32) -> u32 {
+    if number == u32::MAX {
+        1
+    } else {
+        number + 1
+    }
+}
+
+/// The first number from `start` on (wrapping after `u32::MAX`) whose key is
+/// not in `used`. A corrupt file can name `key-4294967295`; without the wrap
+/// the search would stay on that number forever.
+fn free_number(used: &HashSet<String>, key: impl Fn(u32) -> String, start: u32) -> Option<u32> {
+    let mut number = start.max(1);
+    for _ in 0..=used.len() {
+        if !used.contains(&key(number)) {
+            return Some(number);
+        }
+        number = scroll_number(number);
+    }
+    None
 }
 
 fn remap_item_keys(story: &mut Story, old_key: &str) {
@@ -103,7 +178,8 @@ fn remap_item_keys(story: &mut Story, old_key: &str) {
 }
 
 fn ensure_chapter_keys(story: &mut Story) {
-    let prefix = format!("{}-", story.key);
+    let key = story.key.clone();
+    let prefix = format!("{key}-");
     let mut used = HashSet::new();
     let mut keep = Vec::with_capacity(story.chapters.len());
     let mut next = story.next_chapter.max(1);
@@ -128,18 +204,19 @@ fn ensure_chapter_keys(story: &mut Story) {
         if keep[index] {
             continue;
         }
-        while used.contains(&chapter_key(&story.key, next)) {
-            next = next.saturating_add(1);
-        }
-        chapter.key = chapter_key(&story.key, next);
+        let Some(number) = free_number(&used, |n| chapter_key(&key, n), next) else {
+            continue;
+        };
+        chapter.key = chapter_key(&key, number);
         used.insert(chapter.key.clone());
-        next = next.saturating_add(1);
+        next = scroll_number(number);
     }
-    story.next_chapter = next.max(1);
+    story.next_chapter = free_number(&used, |n| chapter_key(&key, n), next).unwrap_or(next);
 }
 
 fn ensure_lore_keys(story: &mut Story) {
-    let prefix = format!("{}-L", story.key);
+    let key = story.key.clone();
+    let prefix = format!("{key}-L");
     let mut used = HashSet::new();
     let mut keep = Vec::with_capacity(story.lore.len());
     let mut next = story.next_lore.max(1);
@@ -164,14 +241,14 @@ fn ensure_lore_keys(story: &mut Story) {
         if keep[index] {
             continue;
         }
-        while used.contains(&lore_key(&story.key, next)) {
-            next = next.saturating_add(1);
-        }
-        entry.key = lore_key(&story.key, next);
+        let Some(number) = free_number(&used, |n| lore_key(&key, n), next) else {
+            continue;
+        };
+        entry.key = lore_key(&key, number);
         used.insert(entry.key.clone());
-        next = next.saturating_add(1);
+        next = scroll_number(number);
     }
-    story.next_lore = next.max(1);
+    story.next_lore = free_number(&used, |n| lore_key(&key, n), next).unwrap_or(next);
 }
 
 /// Milliseconds since the Unix epoch, used as the creation seed for a new

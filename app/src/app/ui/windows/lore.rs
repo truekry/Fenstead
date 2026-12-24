@@ -82,12 +82,17 @@ impl FolioApp {
                 );
                 ui.add_space(6.0);
                 field_label(ui, "Description");
-                ui.add(
-                    TextEdit::multiline(&mut draft.description)
-                        .font(FontId::proportional(12.5))
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(5)
-                );
+                ScrollArea::vertical()
+                    .id_salt(("lore-description", &draft.story_id, &draft.entry_id))
+                    .max_height((ctx.screen_rect().height() - 460.0).clamp(100.0, 320.0))
+                    .show(ui, |ui| {
+                        ui.add(
+                            TextEdit::multiline(&mut draft.description)
+                                .font(FontId::proportional(12.5))
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(5),
+                        );
+                    });
                 ui.add_space(5.0);
                 ui.checkbox(&mut draft.pinned, "Always include in the AI context");
                 ui.add_space(8.0);
@@ -215,7 +220,7 @@ impl FolioApp {
                     ui.label(
                         RichText::new("The reply did not follow the expected shape.")
                             .size(9.5)
-                            .color(C::amber()),
+                            .color(theme::amber_text()),
                     );
                 }
                 ui.add_space(6.0);

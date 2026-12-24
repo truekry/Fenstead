@@ -90,9 +90,21 @@ pub(crate) struct Store {
     dir: PathBuf,
     last_config: Option<u64>,
     last_stories: HashMap<String, u64>,
-    /// Files we loaded or wrote ourselves. Only these may be removed by the
-    /// delete sweep; a file someone drops into `stories\` later is left alone.
+    /// File stems we loaded or wrote ourselves. Only these may be removed by
+    /// the delete sweep; a file someone drops into `stories\` later is left alone.
     known_files: HashSet<String>,
+    /// The key and seal last written to `config.json`. Without this, a key
+    /// entered in this session would be sealed again with a fresh nonce on
+    /// every autosave and rewrite the config for nothing.
+    saved_key: String,
+    saved_seal: String,
+    /// A damaged `config.json` that could not be moved aside when opening
+    /// (for example because another program held it). It must never be
+    /// overwritten before a later save has managed to keep it.
+    config_unbacked: bool,
+    /// The same for an unreadable `trash.json`: it has not been kept aside yet,
+    /// so a later save must preserve it before writing a fresh bin.
+    trash_unbacked: bool,
 }
 
 impl Store {
@@ -105,6 +117,8 @@ impl Store {
         let mut report = LoadReport::default();
         let mut cache = HashMap::new();
         let mut last_config = None;
+        let mut plain_key = false;
+        let mut config_unbacked = false;
 
         let config = if config_path.exists() {
             match read_text(&config_path) {
@@ -113,6 +127,7 @@ impl Store {
                     match serde_json::from_str::<Config>(&text) {
                         Ok(mut config) => {
                             last_config = Some(hash);
+                            plain_key = !config.settings.api_key.trim().is_empty();
                             if let Some(warning) = secrets::unlock(dir, &mut config.settings) {
                                 report.warnings.push(warning);
                             }
@@ -120,6 +135,7 @@ impl Store {
                         }
                         Err(error) => {
                             let backup = backup_file(&config_path, "broken", &mut report);
+                            config_unbacked = backup.is_none();
                             report.warnings.push(format!(
                                 "config.json could not be read: {error}. The file was kept as {}.",
                                 backup
@@ -131,9 +147,16 @@ impl Store {
                     }
                 }
                 Err(error) => {
-                    report
-                        .warnings
-                        .push(format!("config.json could not be read: {error}"));
+                    // Invalid UTF-8 and other read errors leave a damaged file
+                    // that a later save would overwrite. Keep it first.
+                    let backup = backup_file(&config_path, "broken", &mut report);
+                    config_unbacked = backup.is_none();
+                    report.warnings.push(format!(
+                        "config.json could not be read: {error}. The file was kept as {}.",
+                        backup
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_else(|| config_path.display().to_string())
+                    ));
                     None
                 }
             }
@@ -141,8 +164,9 @@ impl Store {
             None
         };
 
-        // No usable config, but an old library: migrate it now.
-        if config.is_none() && legacy_path.exists() {
+        // No usable config, but an old library: migrate it now. While a damaged
+        // config.json has not been kept yet, nothing may be written over it.
+        if config.is_none() && !config_unbacked && legacy_path.exists() {
             match read_text(&legacy_path)
                 .map_err(|error| error.to_string())
                 .and_then(|text| {
@@ -150,7 +174,7 @@ impl Store {
                 }) {
                 Ok(mut library) => {
                     normalize(&mut library);
-                    match write_migration(dir, &library) {
+                    match write_migration(dir, &mut library) {
                         Ok((config_hash, story_hashes)) => {
                             last_config = Some(config_hash);
                             cache = story_hashes;
@@ -167,6 +191,10 @@ impl Store {
                                 last_config,
                                 last_stories: cache,
                                 known_files,
+                                saved_key: library.settings.api_key.clone(),
+                                saved_seal: library.settings.api_key_sealed.clone(),
+                                config_unbacked: false,
+                                trash_unbacked: false,
                             };
                             return (library, store, report);
                         }
@@ -179,6 +207,10 @@ impl Store {
                         last_config: None,
                         last_stories: HashMap::new(),
                         known_files: HashSet::new(),
+                        saved_key: String::new(),
+                        saved_seal: String::new(),
+                        config_unbacked,
+                        trash_unbacked: false,
                     };
                     return (library, store, report);
                 }
@@ -194,7 +226,8 @@ impl Store {
             }
         }
 
-        let stories = read_stories(&stories_dir, &mut report, &mut cache);
+        let mut known_files = HashSet::new();
+        let stories = read_stories(&stories_dir, &mut report, &mut cache, &mut known_files);
         let has_config = config.is_some();
         if !has_config && !stories.is_empty() {
             report.warnings.push(
@@ -211,17 +244,21 @@ impl Store {
             Some(config) => config.into_library(stories),
             None => Config::default().into_library(stories),
         };
-        let known_files = cache.keys().cloned().collect();
         let mut store = Store {
             dir: dir.to_path_buf(),
             last_config,
             last_stories: cache,
             known_files,
+            saved_key: library.settings.api_key.clone(),
+            saved_seal: library.settings.api_key_sealed.clone(),
+            config_unbacked,
+            trash_unbacked: false,
         };
         // A key from an older version is sealed right now, so the plain text
-        // does not survive this start, even if the author changes nothing.
+        // does not survive this start, even if the author changes nothing. A
+        // stale seal next to a plain key must not keep the plain text around.
         if !library.settings.api_key.trim().is_empty()
-            && library.settings.api_key_sealed.trim().is_empty()
+            && (plain_key || library.settings.api_key_sealed.trim().is_empty())
         {
             match secrets::seal(store.dir(), &library.settings.api_key) {
                 Ok(sealed) => {
@@ -229,6 +266,8 @@ impl Store {
                     if let Err(errors) = store.save(&library) {
                         report.warnings.extend(errors);
                     }
+                    store.saved_key = library.settings.api_key.clone();
+                    store.saved_seal = library.settings.api_key_sealed.clone();
                 }
                 Err(error) => report
                     .warnings
@@ -248,6 +287,19 @@ impl Store {
         &self.dir
     }
 
+    /// Remember that an unreadable bin file still has to be kept aside.
+    pub(crate) fn mark_trash_unbacked(&mut self) {
+        self.trash_unbacked = true;
+    }
+
+    pub(crate) fn trash_unbacked(&self) -> bool {
+        self.trash_unbacked
+    }
+
+    pub(crate) fn clear_trash_unbacked(&mut self) {
+        self.trash_unbacked = false;
+    }
+
     /// Write the books that changed, remove files for deleted books, and write
     /// the config last. A failed file keeps its old fingerprint so the next
     /// save retries it.
@@ -260,6 +312,12 @@ impl Store {
         }
 
         let mut keys = HashSet::new();
+        // Check before writing either book: both would target the same file.
+        for story in &library.stories {
+            if !keys.insert(story.key.clone()) {
+                return Err(vec![format!("Two books share the key {}. No books were saved.", story.key)]);
+            }
+        }
         for story in &library.stories {
             if story.key.is_empty() {
                 errors.push(format!(
@@ -268,7 +326,13 @@ impl Store {
                 ));
                 continue;
             }
-            keys.insert(story.key.clone());
+            if !is_story_key(&story.key) {
+                errors.push(format!(
+                    "Could not save “{}”: the story key is not valid.",
+                    story.title
+                ));
+                continue;
+            }
             let text = match serde_json::to_string_pretty(story) {
                 Ok(text) => text,
                 Err(error) => {
@@ -295,47 +359,85 @@ impl Store {
 
         // Files for books that no longer exist, including old numeric file
         // names from the first split layout. A temporary or backup file is
-        // left alone; only a <key>.json is a live book.
-        if let Ok(entries) = fs::read_dir(&stories_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                    continue;
-                }
-                let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                    continue;
-                };
-                if keys.contains(stem) || !self.known_files.contains(stem) {
-                    continue;
-                }
-                if let Err(error) = fs::remove_file(&path) {
-                    errors.push(format!(
-                        "Could not remove the old book file {}: {error}",
-                        path.display()
-                    ));
-                } else {
-                    self.last_stories.remove(stem);
-                    self.known_files.remove(stem);
+        // left alone; only a <key>.json is a live book. When any book could not
+        // be written, nothing is removed: an old-named file may be the only
+        // copy of a book whose new file just failed.
+        if errors.is_empty() {
+            if let Ok(entries) = fs::read_dir(&stories_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                        continue;
+                    }
+                    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                        continue;
+                    };
+                    if keys.contains(stem) || !self.known_files.contains(stem) {
+                        continue;
+                    }
+                    if let Err(error) = fs::remove_file(&path) {
+                        errors.push(format!(
+                            "Could not remove the old book file {}: {error}",
+                            path.display()
+                        ));
+                    } else {
+                        self.last_stories.remove(stem);
+                        self.known_files.remove(stem);
+                    }
                 }
             }
         }
 
-        let mut config = Config::from_library(library);
-        if let Some(warning) = secrets::lock(&self.dir, &mut config.settings) {
-            errors.push(warning);
+        if self.config_unbacked {
+            let path = self.dir.join("config.json");
+            if !path.exists()
+                || backup_file(&path, "broken", &mut LoadReport::default()).is_some()
+            {
+                self.config_unbacked = false;
+            } else {
+                errors.push(format!(
+                    "Could not keep the damaged config.json aside: {}",
+                    path.display()
+                ));
+            }
         }
-        match serde_json::to_string_pretty(&config) {
-            Ok(text) => {
-                let hash = content_hash(&text);
-                if self.last_config != Some(hash) {
-                    let path = self.dir.join("config.json");
-                    match write_atomic(&path, &text) {
-                        Ok(()) => self.last_config = Some(hash),
-                        Err(error) => errors.push(format!("Could not save config.json: {error}")),
+        if !self.config_unbacked {
+            let mut config = Config::from_library(library);
+            if !config.settings.api_key.is_empty()
+                && !self.saved_seal.is_empty()
+                && config.settings.api_key == self.saved_key
+            {
+                config.settings.api_key_sealed = self.saved_seal.clone();
+            }
+            let mut seal_failed = false;
+            if let Some(warning) = secrets::lock(&self.dir, &mut config.settings) {
+                errors.push(warning);
+                seal_failed = true;
+            }
+            match serde_json::to_string_pretty(&config) {
+                Ok(text) => {
+                    let hash = content_hash(&text);
+                    if self.last_config != Some(hash) {
+                        let path = self.dir.join("config.json");
+                        match write_atomic(&path, &text) {
+                            Ok(()) => {
+                                self.last_config = Some(hash);
+                                if !seal_failed {
+                                    self.saved_key = config.settings.api_key.clone();
+                                    self.saved_seal = config.settings.api_key_sealed.clone();
+                                }
+                            }
+                            Err(error) => {
+                                errors.push(format!("Could not save config.json: {error}"))
+                            }
+                        }
+                    } else if !seal_failed {
+                        self.saved_key = config.settings.api_key.clone();
+                        self.saved_seal = config.settings.api_key_sealed.clone();
                     }
                 }
+                Err(error) => errors.push(format!("Could not prepare config.json: {error}")),
             }
-            Err(error) => errors.push(format!("Could not prepare config.json: {error}")),
         }
         if errors.is_empty() {
             Ok(())
@@ -421,6 +523,7 @@ fn normalize(library: &mut Library) {
     if library.settings.base_url.trim() == "https://api.openai.com/v1"
         && library.settings.model.trim() == "gpt-4o-mini"
         && library.settings.api_key.trim().is_empty()
+        && library.settings.api_key_sealed.trim().is_empty()
     {
         library.settings.base_url.clear();
         library.settings.model.clear();
@@ -442,13 +545,14 @@ fn read_stories(
     stories_dir: &Path,
     report: &mut LoadReport,
     cache: &mut HashMap<String, u64>,
+    known_files: &mut HashSet<String>,
 ) -> Vec<Story> {
-    let mut stories = Vec::new();
     let Ok(entries) = fs::read_dir(stories_dir) else {
-        return stories;
+        return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
+    let mut loaded: Vec<(Story, Option<String>, u64)> = Vec::new();
     for path in paths {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
@@ -471,10 +575,11 @@ fn read_stories(
         };
         match serde_json::from_str::<Story>(&text) {
             Ok(story) => {
-                if !story.key.is_empty() {
-                    cache.insert(story.key.clone(), content_hash(&text));
-                }
-                stories.push(story);
+                let stem = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(str::to_string);
+                loaded.push((story, stem, content_hash(&text)));
             }
             Err(error) => {
                 let backup = backup_file(&path, "broken", report);
@@ -488,10 +593,42 @@ fn read_stories(
             }
         }
     }
+
+    // A file named after its key is the canonical copy. When another file
+    // claims the same key, the canonical copy has to keep it, so that writing
+    // the renamed duplicate cannot overwrite the only file of the other book.
+    for index in 0..loaded.len() {
+        let key = loaded[index].0.key.clone();
+        if key.is_empty() || loaded[index].1.as_deref() == Some(key.as_str()) {
+            continue;
+        }
+        if let Some(offset) = loaded[index + 1..]
+            .iter()
+            .position(|(story, stem, _)| story.key == key && stem.as_deref() == Some(key.as_str()))
+        {
+            loaded.swap(index, index + 1 + offset);
+        }
+    }
+
+    let mut stories = Vec::with_capacity(loaded.len());
+    for (story, stem, hash) in loaded {
+        let Some(stem) = stem else {
+            stories.push(story);
+            continue;
+        };
+        if !story.key.is_empty() && stem == story.key {
+            cache.insert(story.key.clone(), hash);
+        }
+        known_files.insert(stem);
+        stories.push(story);
+    }
     stories
 }
 
-fn write_migration(dir: &Path, library: &Library) -> Result<(u64, HashMap<String, u64>), String> {
+fn write_migration(
+    dir: &Path,
+    library: &mut Library,
+) -> Result<(u64, HashMap<String, u64>), String> {
     let stories_dir = dir.join("stories");
     fs::create_dir_all(&stories_dir)
         .map_err(|error| format!("Could not create the stories folder: {error}"))?;
@@ -508,7 +645,8 @@ fn write_migration(dir: &Path, library: &Library) -> Result<(u64, HashMap<String
     if !config.settings.api_key.trim().is_empty() {
         let sealed = secrets::seal(dir, &config.settings.api_key)
             .map_err(|error| format!("The API key could not be sealed: {error}"))?;
-        config.settings.api_key_sealed = sealed;
+        config.settings.api_key_sealed = sealed.clone();
+        library.settings.api_key_sealed = sealed;
     }
     let text = serde_json::to_string_pretty(&config)
         .map_err(|error| format!("Could not prepare config.json: {error}"))?;
@@ -526,6 +664,12 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
         return Err(format!("Could not replace {}: {error}", path.display()));
     }
     Ok(())
+}
+
+/// Keep a damaged file beside itself as `<name>.broken-<stamp>`. Returns the
+/// new path, or `None` when the file could not be moved (locked, missing).
+pub(crate) fn keep_damaged(path: &Path) -> Option<PathBuf> {
+    backup_file(path, "broken", &mut LoadReport::default())
 }
 
 fn backup_file(path: &Path, kind: &str, _report: &mut LoadReport) -> Option<PathBuf> {

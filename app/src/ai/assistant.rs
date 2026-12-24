@@ -102,16 +102,29 @@ pub fn asks_for_invention(ask: &str) -> bool {
     phrases.iter().any(|phrase| lower.contains(phrase))
 }
 
+/// True when the author asks for a fresh chapter summary, in English or
+/// German: "summarize", "recap", "Zusammenfassung", "fasse ... zusammen".
+pub fn wants_summary(ask: &str) -> bool {
+    let lower = ask.to_lowercase();
+    let squashed: String = lower.chars().filter(|ch| ch.is_alphanumeric()).collect();
+    if squashed.contains("summar")
+        || squashed.contains("zusammenfass")
+        || squashed.contains("recap")
+        || squashed.contains("resumee")
+        || squashed.contains("resümee")
+    {
+        return true;
+    }
+    squashed.contains("fass") && squashed.contains("zusammen")
+}
+
 /// True when the author's question asks for an action Folio can take: adding,
 /// updating, recording, summarizing, or explicitly inventing something. A
 /// review or an opinion must stay a conversation even when a local model is
 /// eager to attach a block; the app drops any block that was not asked for.
 pub fn asks_for_action(ask: &str) -> bool {
     let ask = ask.to_lowercase();
-    if asks_for_invention(&ask) {
-        return true;
-    }
-    if ask.contains("summar") || ask.contains("zusammenfass") {
+    if asks_for_invention(&ask) || wants_summary(&ask) {
         return true;
     }
     if ask.contains("write down") || ask.contains("note down") {
@@ -122,8 +135,7 @@ pub fn asks_for_action(ask: &str) -> bool {
         .any(|word| {
             matches!(
                 word,
-                "add"
-                    | "append"
+                "add" | "append"
                     | "update"
                     | "record"
                     | "save"
@@ -136,6 +148,7 @@ pub fn asks_for_action(ask: &str) -> bool {
                     | "describe"
                     | "lorebuch"
                     | "ergänze"
+                    | "ergaenze"
                     | "aktualisiere"
                     | "bearbeite"
                     | "erstelle"
@@ -146,6 +159,23 @@ pub fn asks_for_action(ask: &str) -> bool {
                     | "erstellen"
                     | "speichern"
                     | "aktualisieren"
+                    | "beschreibe"
+                    | "beschreib"
+                    | "beschreibung"
+                    | "füge"
+                    | "fuge"
+                    | "hinzufügen"
+                    | "hinzufugen"
+                    | "hinzu"
+                    | "übernimm"
+                    | "ubernimm"
+                    | "übernehmen"
+                    | "ubernehmen"
+                    | "notiere"
+                    | "notieren"
+                    | "aufnehmen"
+                    | "vervollständige"
+                    | "vervollstandige"
             )
         })
 }
@@ -356,11 +386,18 @@ fn scrub_inline_markers(line: &str) -> String {
 fn pick_action(mut actions: Vec<AssistantAction>, ask: &str) -> AssistantAction {
     let ask = ask.to_lowercase();
     let inventing = asks_for_invention(&ask);
+    let summarizing = wants_summary(&ask);
     let mut best = 0usize;
     let mut best_score = 0usize;
     for (index, action) in actions.iter().enumerate() {
         let score = match action {
-            AssistantAction::Summary => 0,
+            AssistantAction::Summary => {
+                if summarizing {
+                    3
+                } else {
+                    0
+                }
+            }
             AssistantAction::Lore(suggestion) => {
                 if inventing {
                     0
@@ -711,6 +748,64 @@ mod tests {
             "What do you honestly think of this chapter?",
             "Which parts are weak?",
             "Is the dialogue any good?",
+        ] {
+            assert!(!asks_for_action(ask), "{ask}");
+        }
+    }
+
+    #[test]
+    fn a_summary_request_is_recognised_in_german_and_wins_over_stray_blocks() {
+        for ask in [
+            "Fasse das Kapitel kurz zusammen.",
+            "Kannst du das Kapitel zusammenfassen?",
+            "Gib mir bitte eine Zusammenfassung.",
+            "Summarize this chapter.",
+            "Recap the chapter.",
+        ] {
+            assert!(wants_summary(ask), "{ask}");
+            assert!(asks_for_action(ask), "{ask}");
+        }
+        for ask in [
+            "Was hältst du ehrlich von diesem Kapitel?",
+            "Welche Absätze sind schwach?",
+            "Fass dir ein Herz und sag mir die Wahrheit.",
+        ] {
+            assert!(!wants_summary(ask), "{ask}");
+        }
+        let library = Library::sample();
+        let story = &library.stories[0];
+        let ask = "Fasse das Kapitel kurz zusammen.";
+        let reply = parse_assistant_reply(
+            "Kurzfassung.\n[[FOLIO:SUMMARY]]\n[[/FOLIO]]\n\
+             [[FOLIO:LORE]]\nTARGET: Brinehouse\nTEXT: Ein Hafen.\n[[/FOLIO]]",
+            story,
+            ask,
+        );
+        assert_eq!(reply.action, Some(AssistantAction::Summary));
+        assert!(!reply.prose.contains("[["));
+        // A named lore update still wins when the author asked for lore.
+        let ask = "Ergänze im Lorebook, was das Kapitel über Mira sagt.";
+        let reply = parse_assistant_reply(
+            "Notiz.\n[[FOLIO:SUMMARY]]\n[[/FOLIO]]\n\
+             [[FOLIO:LORE]]\nTARGET: Mira Vale\nTEXT: Sie hat graue Augen.\n[[/FOLIO]]",
+            story,
+            ask,
+        );
+        assert!(matches!(reply.action, Some(AssistantAction::Lore(_))));
+    }
+
+    #[test]
+    fn german_action_phrases_allow_a_proposal() {
+        for ask in [
+            "Beschreibe Jules Aussehen im Lorebook.",
+            "Übernimm das in ihre Beschreibung.",
+            "Füge den Brief als neuen Eintrag hinzu.",
+        ] {
+            assert!(asks_for_action(ask), "{ask}");
+        }
+        for ask in [
+            "Was steht im Kapitel über den Brief?",
+            "Wie wirkt die Szene auf dich?",
         ] {
             assert!(!asks_for_action(ask), "{ask}");
         }

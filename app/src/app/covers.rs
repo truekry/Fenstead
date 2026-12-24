@@ -42,6 +42,7 @@ impl FolioApp {
             return;
         };
         let key = story.key.clone();
+        let old_file = story.cover.clone();
         let Some(dir) = self.store.as_ref().map(|store| store.dir().to_path_buf()) else {
             self.notify("The library is not open yet.", true);
             return;
@@ -54,6 +55,9 @@ impl FolioApp {
                 if let Some(story) = self.library.story_mut(&story_id) {
                     story.cover = file.clone();
                 }
+                if old_file != file {
+                    self.cover_textures.remove(&old_file);
+                }
                 self.cover_textures.remove(&file);
                 self.mark_dirty();
                 self.notify("Cover saved.", false);
@@ -64,10 +68,13 @@ impl FolioApp {
 
     /// Remove the cover file and clear the field on the story.
     pub(crate) fn remove_cover_for(&mut self, story_id: String) {
-        let Some(story) = self.library.story_mut(&story_id) else {
+        let Some(file) = self
+            .library
+            .story(&story_id)
+            .map(|story| story.cover.clone())
+        else {
             return;
         };
-        let file = std::mem::take(&mut story.cover);
         if file.is_empty() {
             return;
         }
@@ -76,6 +83,9 @@ impl FolioApp {
                 self.notify(error, true);
                 return;
             }
+        }
+        if let Some(story) = self.library.story_mut(&story_id) {
+            story.cover.clear();
         }
         self.cover_textures.remove(&file);
         self.mark_dirty();

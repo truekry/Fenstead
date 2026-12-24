@@ -381,6 +381,71 @@ fn a_deleted_lore_entry_goes_back_where_it_was() {
 }
 
 #[test]
+fn restoring_a_story_whose_key_is_taken_gives_it_a_fresh_key() {
+    let mut library = Library::sample();
+    let live_key = library.stories[0].key.clone();
+    let mut removed = library.stories[1].clone();
+    removed.key = live_key.clone();
+    for (index, chapter) in removed.chapters.iter_mut().enumerate() {
+        chapter.key = format!("{live_key}-{:03}", index + 1);
+    }
+    for (index, entry) in removed.lore.iter_mut().enumerate() {
+        entry.key = format!("{live_key}-L{:03}", index + 1);
+    }
+    removed.next_chapter = removed.chapters.len() as u32 + 1;
+    removed.next_lore = removed.lore.len() as u32 + 1;
+
+    let at = library.insert_story(1, removed);
+    assert_eq!(at, 1, "the restored book is at the requested index");
+    assert_eq!(library.stories[0].key, live_key, "the live book keeps its key");
+    let restored = &library.stories[1];
+    assert!(is_story_key(&restored.key));
+    assert_ne!(restored.key, live_key, "two books must not share one file");
+    for chapter in &restored.chapters {
+        assert!(
+            chapter.key.starts_with(&format!("{}-", restored.key)),
+            "{:?}",
+            chapter.key
+        );
+    }
+    for entry in &restored.lore {
+        assert!(
+            entry.key.starts_with(&format!("{}-L", restored.key)),
+            "{:?}",
+            entry.key
+        );
+    }
+}
+
+#[test]
+fn restoring_a_chapter_or_lore_entry_with_a_taken_key_rekeys_only_the_restored_item() {
+    let mut story = Library::sample().stories[0].clone();
+    let taken_chapter = story.chapters[0].key.clone();
+    let mut chapter = story.chapters[1].clone();
+    chapter.key = taken_chapter.clone();
+    let chapter_count = story.chapters.len();
+    let at = story.insert_chapter(0, chapter);
+    assert_eq!(at, 0);
+    assert_eq!(story.chapters[1].key, taken_chapter, "the existing chapter keeps its key");
+    assert_ne!(story.chapters[0].key, taken_chapter);
+    let keys: std::collections::HashSet<&str> =
+        story.chapters.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys.len(), chapter_count + 1);
+
+    let taken_lore = story.lore[0].key.clone();
+    let mut entry = story.lore[1].clone();
+    entry.key = taken_lore.clone();
+    let lore_count = story.lore.len();
+    let at = story.insert_lore(0, entry);
+    assert_eq!(at, 0);
+    assert_eq!(story.lore[1].key, taken_lore, "the existing entry keeps its key");
+    assert_ne!(story.lore[0].key, taken_lore);
+    let keys: std::collections::HashSet<&str> =
+        story.lore.iter().map(|e| e.key.as_str()).collect();
+    assert_eq!(keys.len(), lore_count + 1);
+}
+
+#[test]
 fn the_session_trash_never_reaches_the_saved_library() {
     // Deleted items are kept by the open window, not the library file, so a
     // restart really forgets them.

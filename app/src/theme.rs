@@ -285,6 +285,16 @@ pub fn palette() -> &'static Palette {
     palette_for(look())
 }
 
+/// Amber for warning and demo text. Paper's original amber is too pale for
+/// small print on its warm surfaces, so text uses a darker shade of the same
+/// hue there; fills, strokes and dots keep the palette colour.
+pub fn amber_text() -> Color32 {
+    match look() {
+        Look::Paper => Color32::from_rgb(126, 90, 30),
+        _ => palette().amber,
+    }
+}
+
 /// Short names for the live palette: `C::paper()` is whatever paper is today.
 pub struct C;
 
@@ -916,6 +926,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn warning_text_is_readable_in_every_look() {
+        let _turn = turn();
+        for look in Look::ALL {
+            set_look(look);
+            let fg = amber_text();
+            for bg in [
+                C::paper(),
+                C::card(),
+                C::amber_soft(),
+                C::accent_soft(),
+                C::soft(),
+                C::draft_bg(),
+            ] {
+                let got = contrast(fg, bg);
+                assert!(
+                    got >= 4.5,
+                    "{look:?}: warning text {got:.2}:1 is below 4.5:1 on {bg:?}"
+                );
+            }
+        }
+        set_look(Look::Paper);
     }
 
     #[test]

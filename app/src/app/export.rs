@@ -7,6 +7,7 @@ impl FolioApp {
         self.export_status = None;
         self.export_written = None;
         self.export_existing = None;
+        self.export_existing_stamps = None;
         if self.export_dir.trim().is_empty() {
             self.export_dir = crate::model::default_export_dir().display().to_string();
         }
@@ -59,31 +60,68 @@ impl FolioApp {
         }
         let name = self.export_file_stem();
         let targets = export_targets(story, &name, &dir, self.export_kind);
-        let existing = existing_names(&targets);
+        let existing = existing_files(&targets);
         if existing.is_empty() {
+            self.export_existing = None;
+            self.export_existing_stamps = None;
             self.export_story();
         } else {
-            self.export_existing = Some(existing);
+            self.export_existing = Some(existing.iter().map(|file| file.name.clone()).collect());
+            self.export_existing_stamps = Some(existing);
         }
     }
 
     /// Write the story, either as one PDF or as one text file per chapter.
     pub(crate) fn export_story(&mut self) {
-        self.export_existing = None;
         if self.shot.is_some() {
+            self.export_existing = None;
+            self.export_existing_stamps = None;
             self.notify("Export is off in preview mode.", false);
             return;
         }
         let Some(story) = self.library.stories.get(self.active_story).cloned() else {
+            self.export_existing = None;
+            self.export_existing_stamps = None;
             return;
         };
         let dir = PathBuf::from(self.export_dir.trim());
         if dir.as_os_str().is_empty() {
+            self.export_existing = None;
+            self.export_existing_stamps = None;
             self.export_status = Some((false, "Choose a folder first.".to_string()));
             return;
         }
         let name = self.export_file_stem();
         let kind = self.export_kind;
+
+        // Replace answers the question about the files listed then. Check them
+        // again first, so a file deleted, changed or added meanwhile is not
+        // overwritten (or skipped) on the strength of a stale answer.
+        if self.export_existing.is_some() {
+            let current = existing_files(&export_targets(&story, &name, &dir, kind));
+            let same = match self.export_existing_stamps.as_deref() {
+                Some(confirmed) => confirmed == current,
+                None => self.export_existing.as_deref().is_some_and(|names| {
+                    names.len() == current.len()
+                        && names
+                            .iter()
+                            .zip(&current)
+                            .all(|(name, file)| name == &file.name)
+                }),
+            };
+            if !current.is_empty() && !same {
+                self.export_existing = Some(current.iter().map(|file| file.name.clone()).collect());
+                self.export_existing_stamps = Some(current);
+                self.export_status = Some((
+                    false,
+                    "The files in the folder changed. Nothing was written — check the list and choose Replace files again.".to_string(),
+                ));
+                return;
+            }
+        }
+        self.export_existing = None;
+        self.export_existing_stamps = None;
+
         let cover = self.cover_bytes_for(&story);
         let result = match kind {
             ExportKind::Pdf => {
@@ -175,15 +213,67 @@ pub(crate) fn export_targets(
     }
 }
 
+/// A file already in the folder, kept with enough of its state to notice a
+/// change between the overwrite question and the answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExistingFile {
+    pub(crate) name: String,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    hash: Option<u64>,
+}
+
+/// The files those targets currently name, with a content fingerprint each.
+pub(crate) fn existing_files(paths: &[PathBuf]) -> Vec<ExistingFile> {
+    let mut files = Vec::new();
+    for path in paths {
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(name) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        files.push(ExistingFile {
+            name,
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            hash: file_hash(path),
+        });
+    }
+    files
+}
+
+/// FNV-1a over the file bytes. `None` when the file cannot be read now; the
+/// size and timestamp still guard it in that case.
+fn file_hash(path: &Path) -> Option<u64> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buffer = [0u8; 16 * 1024];
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        for byte in &buffer[..read] {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Some(hash)
+}
+
 /// The names of those targets that are already on disk.
+#[cfg(test)]
 pub(crate) fn existing_names(paths: &[PathBuf]) -> Vec<String> {
-    paths
-        .iter()
-        .filter(|path| path.is_file())
-        .map(|path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        })
+    existing_files(paths)
+        .into_iter()
+        .map(|file| file.name)
         .collect()
 }

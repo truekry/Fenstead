@@ -1,6 +1,7 @@
 //! The library: every story, the settings and the next free id.
 
 use super::*;
+use std::collections::HashSet;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Library {
@@ -119,15 +120,22 @@ impl Library {
         Some(story)
     }
 
-    /// Put a deleted story back where it was, returning its new index.
-    pub fn insert_story(&mut self, index: usize, story: Story) -> usize {
-        let story_key = story.key.clone();
+    /// Put a deleted story back where it was, returning its new index. If its
+    /// key has been taken since, the restored book gets a fresh key so the two
+    /// never write to the same file.
+    pub fn insert_story(&mut self, index: usize, mut story: Story) -> usize {
+        let used: HashSet<String> = self
+            .stories
+            .iter()
+            .map(|candidate| candidate.key.clone())
+            .filter(|key| !key.is_empty())
+            .collect();
+        if !is_story_key(&story.key) || used.contains(&story.key) {
+            rekey_story(&mut story, &used);
+        }
         let at = index.min(self.stories.len());
         self.stories.insert(at, story);
-        self.stories
-            .iter()
-            .position(|candidate| candidate.key == story_key)
-            .unwrap_or(at)
+        at
     }
 }
 

@@ -13,6 +13,11 @@ struct EntryMeta {
     local_offset: u32,
 }
 
+/// A fixed valid DOS timestamp (1980-01-01 00:00), so archives stay
+/// deterministic and strict readers never see a zero month or day.
+const DOS_TIME: u16 = 0;
+const DOS_DATE: u16 = 0x0021;
+
 impl ZipWriter {
     pub(crate) fn new() -> Self {
         Self {
@@ -32,8 +37,8 @@ impl ZipWriter {
         self.buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
         self.buf.extend_from_slice(&0x0800u16.to_le_bytes()); // flags (UTF-8)
         self.buf.extend_from_slice(&0u16.to_le_bytes()); // method 0
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // mod time
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        self.buf.extend_from_slice(&DOS_TIME.to_le_bytes());
+        self.buf.extend_from_slice(&DOS_DATE.to_le_bytes());
         self.buf.extend_from_slice(&crc.to_le_bytes());
         self.buf.extend_from_slice(&size.to_le_bytes()); // compressed size
         self.buf.extend_from_slice(&size.to_le_bytes()); // uncompressed size
@@ -61,8 +66,8 @@ impl ZipWriter {
             buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
             buf.extend_from_slice(&0x0800u16.to_le_bytes()); // flags
             buf.extend_from_slice(&0u16.to_le_bytes()); // method
-            buf.extend_from_slice(&0u16.to_le_bytes()); // mod time
-            buf.extend_from_slice(&0u16.to_le_bytes()); // mod date
+            buf.extend_from_slice(&DOS_TIME.to_le_bytes());
+            buf.extend_from_slice(&DOS_DATE.to_le_bytes());
             buf.extend_from_slice(&entry.crc.to_le_bytes());
             buf.extend_from_slice(&entry.size.to_le_bytes()); // compressed
             buf.extend_from_slice(&entry.size.to_le_bytes()); // uncompressed
@@ -187,5 +192,52 @@ mod tests {
         // payload bytes appear contiguously and unchanged.
         assert!(archive.windows(payload_a.len()).any(|w| w == payload_a));
         assert!(archive.windows(payload_b.len()).any(|w| w == payload_b));
+    }
+
+    #[test]
+    fn local_headers_match_the_stored_entries() {
+        let entries: Vec<(&str, Vec<u8>)> = vec![
+            ("first.txt", b"alpha".to_vec()),
+            ("folder/second.bin", vec![0, 1, 255, 10]),
+        ];
+        let mut z = ZipWriter::new();
+        for (name, data) in &entries {
+            z.add(*name, data.as_slice());
+        }
+        let archive = z.finish();
+        let mut pos = 0usize;
+        for (name, data) in &entries {
+            assert_eq!(read_u32_le(&archive, pos), 0x04034b50);
+            assert_eq!(read_u16_le(&archive, pos + 8), 0);
+            assert_eq!(read_u32_le(&archive, pos + 14), crc32(data));
+            assert_eq!(read_u32_le(&archive, pos + 18), data.len() as u32);
+            assert_eq!(read_u32_le(&archive, pos + 22), data.len() as u32);
+            let name_len = read_u16_le(&archive, pos + 26) as usize;
+            let extra_len = read_u16_le(&archive, pos + 28) as usize;
+            assert_eq!(&archive[pos + 30..pos + 30 + name_len], name.as_bytes());
+            let start = pos + 30 + name_len + extra_len;
+            assert_eq!(&archive[start..start + data.len()], data.as_slice());
+            pos = start + data.len();
+        }
+        assert_eq!(read_u32_le(&archive, pos), 0x02014b50);
+    }
+
+    #[test]
+    fn headers_carry_a_valid_fixed_dos_date() {
+        let mut z = ZipWriter::new();
+        z.add("a.txt", b"hello");
+        let archive = z.finish();
+        assert_eq!(read_u16_le(&archive, 10), DOS_TIME);
+        let date = read_u16_le(&archive, 12);
+        assert_eq!(date, DOS_DATE);
+        assert_eq!((date >> 5) & 0x0F, 1, "January");
+        assert_eq!(date & 0x1F, 1, "day 1");
+
+        let cd = archive
+            .windows(4)
+            .position(|window| window == b"PK\x01\x02")
+            .expect("central directory");
+        assert_eq!(read_u16_le(&archive, cd + 12), DOS_TIME);
+        assert_eq!(read_u16_le(&archive, cd + 14), DOS_DATE);
     }
 }

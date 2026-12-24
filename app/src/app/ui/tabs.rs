@@ -86,7 +86,11 @@ impl FolioApp {
             });
 
         if let Some(page) = want_page {
-            self.open_page(page);
+            if page == Page::Export && self.page != Page::Export {
+                self.open_export();
+            } else {
+                self.open_page(page);
+            }
         }
         if want_ai {
             self.toggle_tab(Tab::Ai);

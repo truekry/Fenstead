@@ -93,7 +93,7 @@ impl FolioApp {
         self.library
             .story_mut(story_id)?
             .chapter_mut(chapter_id)?
-            .set_body(new_body);
+            .set_body(new_body.clone());
         self.editor_selection = None;
         self.find_index = next.as_ref().map(|(index, _)| *index);
         self.pending_selection = Some((
@@ -107,7 +107,11 @@ impl FolioApp {
             format!("Replaced one match in “{title}”. Chapter summaries now ask for a refresh."),
             ReplaceUndo {
                 story_id: story_id.to_string(),
-                chapters: vec![(chapter_id.to_string(), old_body)],
+                chapters: vec![ReplaceChange {
+                    chapter_id: chapter_id.to_string(),
+                    before: old_body,
+                    after: new_body,
+                }],
             },
         );
         Some(next.map(|(_, range)| range).unwrap_or(range.start..new_end))
@@ -149,7 +153,7 @@ impl FolioApp {
                 "the book"
             }
         ));
-        let mut saved: Vec<(String, String)> = Vec::new();
+        let mut saved: Vec<ReplaceChange> = Vec::new();
         let mut touched = 0usize;
         if let Some(story) = self.library.story_mut(&story_id) {
             for chapter in &mut story.chapters {
@@ -164,8 +168,13 @@ impl FolioApp {
                     whole_word,
                 );
                 if count > 0 {
-                    saved.push((chapter.key.clone(), chapter.body.clone()));
-                    chapter.set_body(new_body);
+                    let before = chapter.body.clone();
+                    chapter.set_body(new_body.clone());
+                    saved.push(ReplaceChange {
+                        chapter_id: chapter.key.clone(),
+                        before,
+                        after: new_body,
+                    });
                     touched += 1;
                 }
             }
@@ -192,24 +201,48 @@ impl FolioApp {
             self.notify("That story is no longer open, so the change stayed.", true);
             return;
         };
-        let mut restored = 0usize;
-        for (chapter_id, body) in undo.chapters {
-            if let Some(chapter) = story.chapter_mut(&chapter_id) {
-                chapter.set_body(body);
-                restored += 1;
-            }
+        let (restored, skipped) = restore_replace_undo(story, &undo);
+        if restored == 0 {
+            self.notify(
+                "Nothing was put back — the chapter changed after the replacement.",
+                skipped > 0,
+            );
+            return;
         }
         self.editor_selection = None;
         self.pending_selection = None;
         self.mark_dirty();
-        self.notify(
+        let note = if skipped == 0 {
             format!(
                 "Replacement undone — {} put back.",
                 plural(restored, "chapter", "chapters")
-            ),
-            false,
-        );
+            )
+        } else {
+            format!(
+                "Replacement undone — {} put back; {} changed since and left alone.",
+                plural(restored, "chapter", "chapters"),
+                plural(skipped, "chapter", "chapters")
+            )
+        };
+        self.notify(note, false);
     }
+}
+
+/// Put the old bodies back only where the chapter still holds the replaced text,
+/// so an undo never swallows edits made after the replacement.
+pub(crate) fn restore_replace_undo(story: &mut Story, undo: &ReplaceUndo) -> (usize, usize) {
+    let mut restored = 0usize;
+    let mut skipped = 0usize;
+    for change in &undo.chapters {
+        match story.chapter_mut(&change.chapter_id) {
+            Some(chapter) if chapter.body == change.after => {
+                chapter.set_body(change.before.clone());
+                restored += 1;
+            }
+            _ => skipped += 1,
+        }
+    }
+    (restored, skipped)
 }
 
 /// Character ranges (not bytes) of every non-overlapping match, so a result can

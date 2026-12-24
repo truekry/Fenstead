@@ -77,30 +77,14 @@ impl FolioApp {
         match result {
             Ok(text) => match job.kind.clone() {
                 JobKind::GenerateChapter { step } => {
-                    match step {
-                        GenerateStep::Plan => self.apply_plan_text(&text),
-                        GenerateStep::Block(_) => {
-                            if job.cancel.load(Ordering::Relaxed) {
-                                // The cancelled block never reaches the draft;
-                                // only the finished blocks stay under it.
-                                self.draft_live = None;
-                                if let Some(run) = self.gen_run.as_ref() {
-                                    let (story_id, chapter_id) =
-                                        (run.story_id.clone(), run.chapter_id.clone());
-                                    let finished = run.text.clone();
-                                    if let Some(draft) = self
-                                        .library
-                                        .story_mut(&story_id)
-                                        .and_then(|story| story.chapter_mut(&chapter_id))
-                                        .and_then(|chapter| chapter.draft.as_mut())
-                                    {
-                                        draft.text = finished;
-                                        draft.stopped = true;
-                                    }
-                                }
-                            } else {
-                                self.apply_block_text(&text);
-                            }
+                    if job.cancel.load(Ordering::Relaxed) {
+                        // A cancelled request (plan or block) never reaches the
+                        // draft; only the finished blocks stay under it.
+                        self.cancelled_generation();
+                    } else {
+                        match step {
+                            GenerateStep::Plan => self.apply_plan_text(&text),
+                            GenerateStep::Block(_) => self.apply_block_text(&text),
                         }
                     }
                     ctx.request_repaint();
@@ -223,57 +207,7 @@ impl FolioApp {
                         }
                         ctx.request_repaint();
                     } else {
-                        let answer = text.trim().to_string();
-                        if !answer.is_empty() {
-                            // The chat can carry an action block. The prose goes
-                            // into the conversation; the action waits below it
-                            // for Accept, Deny or Retry.
-                            let ask = std::mem::take(&mut self.assistant_ask);
-                            let parsed = self
-                                .library
-                                .story(&job.story_id)
-                                .map(|story| ai::parse_assistant_reply(&answer, story, &ask));
-                            let (prose, action) = match parsed {
-                                Some(reply) => (reply.prose, reply.action),
-                                None => (answer.clone(), None),
-                            };
-                            let action_allowed = ai::asks_for_action(&ask);
-                            let prose = ai::chat_text(&prose, action.is_some(), action_allowed);
-                            let propose = action.is_some() && action_allowed;
-                            if !propose && !prose.is_empty() {
-                                if let Some(chapter) = self
-                                    .library
-                                    .story_mut(&job.story_id)
-                                    .and_then(|story| story.chapter_mut(&job.chapter_id))
-                                {
-                                    chapter.chat.push(ChatMessage {
-                                        role: "assistant".to_string(),
-                                        text: prose,
-                                        demo: false,
-                                    });
-                                }
-                                if job.story_id == self.story_id() {
-                                    self.scroll_chat = true;
-                                }
-                                self.mark_dirty();
-                            }
-                            if propose {
-                                if let Some(action) = action {
-                                    self.assistant_proposal = Some(AssistantProposal {
-                                        story_id: job.story_id.clone(),
-                                        chapter_id: job.chapter_id.clone(),
-                                        ask,
-                                        action,
-                                    });
-                                    if job.story_id == self.story_id() {
-                                        self.scroll_chat = true;
-                                        self.chat_follow = true;
-                                    }
-                                }
-                            }
-                        } else {
-                            self.assistant_ask.clear();
-                        }
+                        self.apply_chat_reply(&job.story_id, &job.chapter_id, text);
                         ctx.request_repaint();
                     }
                 }
@@ -329,7 +263,62 @@ impl FolioApp {
                 }
                 self.summary_queue.clear();
                 self.summary_batch = None;
+                self.generate_after_summaries = false;
                 self.notify(format!("AI request failed: {error}"), true);
+            }
+        }
+    }
+
+    /// Put a finished chat answer into the chapter's conversation. The chat can
+    /// carry an action block: the prose goes into the conversation and the
+    /// action waits below it for Accept, Deny or Retry.
+    pub(crate) fn apply_chat_reply(&mut self, story_id: &str, chapter_id: &str, text: String) {
+        let answer = text.trim().to_string();
+        if answer.is_empty() {
+            self.assistant_ask.clear();
+            return;
+        }
+        let ask = std::mem::take(&mut self.assistant_ask);
+        let parsed = self
+            .library
+            .story(story_id)
+            .map(|story| ai::parse_assistant_reply(&answer, story, &ask));
+        let (prose, action) = match parsed {
+            Some(reply) => (reply.prose, reply.action),
+            None => (answer.clone(), None),
+        };
+        let action_allowed = ai::asks_for_action(&ask);
+        let prose = ai::chat_text(&prose, action.is_some(), action_allowed);
+        let propose = action.is_some() && action_allowed;
+        if !propose && !prose.is_empty() {
+            if let Some(chapter) = self
+                .library
+                .story_mut(story_id)
+                .and_then(|story| story.chapter_mut(chapter_id))
+            {
+                chapter.chat.push(ChatMessage {
+                    role: "assistant".to_string(),
+                    text: prose,
+                    demo: false,
+                });
+            }
+            if self.story_id() == story_id {
+                self.scroll_chat = true;
+            }
+            self.mark_dirty();
+        }
+        if propose {
+            if let Some(action) = action {
+                self.assistant_proposal = Some(AssistantProposal {
+                    story_id: story_id.to_string(),
+                    chapter_id: chapter_id.to_string(),
+                    ask,
+                    action,
+                });
+                if self.story_id() == story_id {
+                    self.scroll_chat = true;
+                    self.chat_follow = true;
+                }
             }
         }
     }

@@ -71,8 +71,8 @@ pub fn cover_file_name(key: &str) -> String {
 /// The cover's path inside the data folder. The stored value is a file name,
 /// so a hand-edited `library.json` cannot point outside `stories/`.
 pub fn cover_path(data_dir: &Path, file: &str) -> Option<PathBuf> {
-    let name = Path::new(file).file_name()?.to_str()?;
-    if name.is_empty() {
+    let name = Path::new(file.trim()).file_name()?.to_str()?;
+    if name.trim().is_empty() || name == "." || name == ".." {
         return None;
     }
     Some(data_dir.join("stories").join(name))
@@ -85,7 +85,10 @@ pub const COVER_THUMB_HEIGHT: u32 = 244;
 
 /// The thumbnail's file name for a cover file.
 pub fn cover_thumb_file_name(file: &str) -> Option<String> {
-    let name = Path::new(file).file_name()?.to_str()?;
+    let name = Path::new(file.trim()).file_name()?.to_str()?;
+    if name.trim().is_empty() || name == "." || name == ".." {
+        return None;
+    }
     let stem = Path::new(name).file_stem()?.to_str()?;
     Some(format!("{stem}.thumb.jpg"))
 }
@@ -103,7 +106,7 @@ pub fn ensure_cover_thumb(data_dir: &Path, file: &str) -> Option<Vec<u8>> {
     }
     let thumb_path = cover_thumb_path(data_dir, file)?;
     if let Ok(bytes) = fs::read(&thumb_path) {
-        if !bytes.is_empty() {
+        if !bytes.is_empty() && image::load_from_memory(&bytes).is_ok() {
             return Some(bytes);
         }
     }
@@ -118,13 +121,14 @@ pub fn ensure_cover_thumb(data_dir: &Path, file: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Read the JPEG bytes for an export, if the cover exists.
+/// Read the JPEG bytes for an export, if the cover exists and is usable.
 pub fn read_cover(data_dir: &Path, file: &str) -> Option<Vec<u8>> {
     if file.trim().is_empty() {
         return None;
     }
     let path = cover_path(data_dir, file)?;
-    fs::read(path).ok().filter(|bytes| !bytes.is_empty())
+    let bytes = fs::read(path).ok().filter(|bytes| !bytes.is_empty())?;
+    jpeg_dimensions(&bytes).map(|_| bytes)
 }
 
 /// Decode, stretch to the book ratio, and write the JPEG next to the story.
@@ -161,12 +165,16 @@ pub fn import_cover(source: &Path, data_dir: &Path, key: &str) -> Result<String,
         format!("Could not store the cover: {error}")
     })?;
     if let Some(thumb_file) = cover_thumb_file_name(&file) {
+        let thumb_path = stories.join(thumb_file);
         let thumb = resized.thumbnail(COVER_THUMB_WIDTH, COVER_THUMB_HEIGHT);
         let mut thumb_jpeg = Vec::new();
         let mut thumb_encoder =
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut thumb_jpeg, 85);
-        if thumb_encoder.encode_image(&thumb.to_rgb8()).is_ok() {
-            let _ = fs::write(stories.join(thumb_file), thumb_jpeg);
+        let wrote = thumb_encoder.encode_image(&thumb.to_rgb8()).is_ok()
+            && fs::write(&thumb_path, &thumb_jpeg).is_ok();
+        if !wrote {
+            // A stale thumbnail would otherwise outlive the new cover.
+            let _ = fs::remove_file(&thumb_path);
         }
     }
     Ok(file)
@@ -270,5 +278,77 @@ mod tests {
         let error = import_cover(&source, &dir, "SMALL").expect_err("too small");
         assert!(error.contains("512"), "{error}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_broken_cover_is_not_used_for_export_or_thumbnails() {
+        let dir = temp_dir("broken");
+        let stories = dir.join("stories");
+        std::fs::create_dir_all(&stories).expect("stories folder");
+        std::fs::write(stories.join("BAD.cover.jpg"), b"not a jpeg").expect("broken cover");
+        assert!(read_cover(&dir, "BAD.cover.jpg").is_none());
+        assert!(ensure_cover_thumb(&dir, "BAD.cover.jpg").is_none());
+
+        let source = dir.join("source.png");
+        RgbImage::new(640, 640).save(&source).expect("source image");
+        let file = import_cover(&source, &dir, "BAD").expect("import replaces it");
+        assert!(read_cover(&dir, &file).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_corrupt_thumbnail_is_rebuilt_from_the_cover() {
+        let dir = temp_dir("corrupt-thumb");
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        let source = dir.join("source.png");
+        let mut image = RgbImage::new(640, 640);
+        for pixel in image.pixels_mut() {
+            *pixel = Rgb([20, 90, 160]);
+        }
+        image.save(&source).expect("source image");
+        let file = import_cover(&source, &dir, "TEST").expect("import");
+        let thumb_path = cover_thumb_path(&dir, &file).expect("thumb path");
+        std::fs::write(&thumb_path, b"corrupt thumbnail").expect("corrupt thumb");
+
+        let bytes = ensure_cover_thumb(&dir, &file).expect("rebuilt thumb");
+        assert!(image::load_from_memory(&bytes).is_ok());
+        assert_ne!(
+            std::fs::read(&thumb_path).unwrap(),
+            b"corrupt thumbnail".to_vec()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_a_cover_also_removes_its_thumbnail() {
+        let dir = temp_dir("remove");
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        let source = dir.join("source.png");
+        RgbImage::new(640, 640).save(&source).expect("source image");
+        let file = import_cover(&source, &dir, "TEST").expect("import");
+        let cover = cover_path(&dir, &file).expect("cover path");
+        let thumb = cover_thumb_path(&dir, &file).expect("thumb path");
+        assert!(cover.is_file() && thumb.is_file());
+
+        remove_cover(&dir, &file).expect("remove cover");
+        assert!(!cover.exists() && !thumb.exists());
+        remove_cover(&dir, &file).expect("missing cover is already gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stored_cover_name_cannot_leave_the_stories_folder() {
+        let dir = temp_dir("paths");
+        assert_eq!(
+            cover_path(&dir, "../escape.jpg"),
+            Some(dir.join("stories").join("escape.jpg"))
+        );
+        assert_eq!(
+            cover_thumb_path(&dir, "../escape.jpg"),
+            Some(dir.join("stories").join("escape.thumb.jpg"))
+        );
+        assert!(cover_path(&dir, "   ").is_none());
+        assert!(cover_path(&dir, "..").is_none());
+        assert!(cover_thumb_path(&dir, "   ").is_none());
     }
 }

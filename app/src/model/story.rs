@@ -406,14 +406,18 @@ impl Story {
     }
 
     /// Put a deleted chapter back where it was, returning its new index.
-    pub fn insert_chapter(&mut self, index: usize, chapter: Chapter) -> usize {
-        let chapter_key = chapter.key.clone();
+    pub fn insert_chapter(&mut self, index: usize, mut chapter: Chapter) -> usize {
+        if chapter.key.is_empty()
+            || self
+                .chapters
+                .iter()
+                .any(|candidate| candidate.key == chapter.key)
+        {
+            rekey_chapter(self, &mut chapter);
+        }
         let at = index.min(self.chapters.len());
         self.chapters.insert(at, chapter);
-        self.chapters
-            .iter()
-            .position(|candidate| candidate.key == chapter_key)
-            .unwrap_or(at)
+        at
     }
 
     /// Remove one lorebook entry, keeping the rest of the book intact.
@@ -423,14 +427,18 @@ impl Story {
     }
 
     /// Put a deleted lorebook entry back where it was, returning its new index.
-    pub fn insert_lore(&mut self, index: usize, entry: LoreEntry) -> usize {
-        let entry_key = entry.key.clone();
+    pub fn insert_lore(&mut self, index: usize, mut entry: LoreEntry) -> usize {
+        if entry.key.is_empty()
+            || self
+                .lore
+                .iter()
+                .any(|candidate| candidate.key == entry.key)
+        {
+            rekey_lore(self, &mut entry);
+        }
         let at = index.min(self.lore.len());
         self.lore.insert(at, entry);
-        self.lore
-            .iter()
-            .position(|candidate| candidate.key == entry_key)
-            .unwrap_or(at)
+        at
     }
 
     /// Lore that is either pinned or mentioned in the text.

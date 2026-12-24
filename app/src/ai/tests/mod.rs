@@ -19,6 +19,7 @@ mod budget;
 mod endpoint;
 mod lan;
 mod prompt;
+mod prompt_eval;
 mod reply;
 mod stream;
 mod summarize;

@@ -52,10 +52,15 @@ pub(crate) fn target_reply_tokens(words: u32) -> u32 {
     words.saturating_mul(3).saturating_add(100)
 }
 
-/// How many reply tokens to ask for. A word target turns into a token wish;
-/// zero means no word limit at all — the whole room the endpoint's window
-/// leaves. Without a reported window the global reply-token setting is the only
-/// safe cap.
+/// A generated chapter block has its own word target and no continuation.
+/// Only raise its local cap when the context window is known.
+pub(crate) fn reserve_chapter_reply(settings: &mut AiSettings, words: u32) {
+    if settings.context_limit > 0 {
+        settings.max_tokens = settings.max_tokens.max(target_reply_tokens(words));
+    }
+}
+
+/// Zero words means no word limit; use the remaining window when known.
 pub(crate) fn reply_token_wish(settings: &AiSettings, target_words: u32) -> u32 {
     if target_words == 0 {
         if settings.context_limit > 0 {

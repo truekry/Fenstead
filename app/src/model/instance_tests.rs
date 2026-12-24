@@ -100,3 +100,36 @@ fn two_data_folders_run_side_by_side() {
     let c = temp_dir("folders-c");
     assert!(matches!(start(&c), Start::First(_)));
 }
+
+#[test]
+fn a_missing_data_folder_is_created_and_locked() {
+    let base = temp_dir("missing-base");
+    let dir = base.join("Fenstead");
+    assert!(!dir.exists(), "a fresh install has no data folder yet");
+
+    let first = start(&dir);
+    assert!(
+        matches!(&first, Start::First(_)),
+        "the first start must create and own the folder"
+    );
+    assert!(dir.is_dir());
+    assert!(dir.join("fenstead.lock").is_file());
+    assert!(
+        matches!(start(&dir), Start::Running),
+        "a second start must not become a second writer"
+    );
+    drop(first);
+    assert!(matches!(start(&dir), Start::First(_)));
+}
+
+#[test]
+fn serving_a_missing_folder_creates_it_and_publishes_the_port() {
+    let base = temp_dir("serve-missing-base");
+    let dir = base.join("Fenstead");
+    assert!(!dir.exists());
+
+    serve(&dir, || {}).expect("serve a fresh folder");
+    assert!(dir.is_dir());
+    assert!(dir.join("fenstead.port").is_file());
+    assert!(matches!(start(&dir), Start::Running));
+}

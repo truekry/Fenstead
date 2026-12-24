@@ -1,6 +1,6 @@
 ﻿# Fenstead — Story Studio
 
-![Version](https://img.shields.io/badge/version-0.5.1-blue)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
@@ -32,7 +32,8 @@ pages fill the window — **Write**, **Lorebook**, **Export** and **Settings**.
 - **Every book can carry a cover.** Choose a PNG or JPEG in Story details. PDF
   and EPUB exports begin with it.
 - **Lorebook belongs to the active story.** Search, category filters and a
-  responsive card grid, with the chapter sidebar still visible.
+  responsive grid of 3:2 cards. Click a preview to open the full entry.
+  Right-click to pin, edit or delete it.
 - **Export is its own page** for the active story: PDF, Word, EPUB or one text
   file per chapter, with a preview of the file name and contents.
 - **Settings holds everything** in five categories: **General**, **AI Settings**,
@@ -46,7 +47,7 @@ Fenstead needs no account and no cloud. It talks to any OpenAI-compatible API �
 a local model on your home network as well as a remote service. With no endpoint
 configured, a demo writer steps in so you can try everything.
 
-**Version 0.5.1** saves changes automatically. [Deutsche Anleitung](README.de.md)
+**Version 1.0.0** saves changes automatically. [Deutsche Anleitung](README.de.md)
 
 ### Why the name changed
 
@@ -54,6 +55,27 @@ The app used to be called **Folio**. That name was already taken by other
 programs and websites, so it was changed to **Fenstead** to avoid shipping under
 a name that was already in use. The rename also covers the executable, the data
 folder and the exports; an existing Folio library is migrated on first start.
+
+## What is new in 1.0.0
+
+- **Lorebook.** Cards keep a 3:2 shape across window sizes. The entry editor
+  scrolls long descriptions while keeping Save and Cancel visible.
+- **AI writing.** Generated chapter blocks use their own word target when the
+  context size is known. Regular writing requests keep their configured reply
+  limit. The default prompts give more precise guidance on expanding a passage,
+  preserving negations in summaries and adding only new lore facts.
+- **Saving and recovery.** If saving fails when you close the window, you can
+  keep editing or explicitly discard unsaved changes. Fenstead saves a copy
+  in Recently deleted before removing a book and preserves damaged trash files.
+- **Editing.** Undo after Replace or Proofread skips chapters you have edited
+  since. Stopping a prose draft keeps the text received so far for review.
+  Draft errors and progress follow the chapter that owns the request.
+- **Export.** Long words wrap inside PDF margins. DOCX and EPUB handle invalid
+  XML characters, and text exports sort correctly for books with 100+ chapters.
+  PDF, Word and EPUB format `[b]`, `[i]`, `[u]` and `[center]` tags inside
+  sentences as well as around complete lines; TXT removes the tags. Overwrite
+  confirmation checks the active story and the destination files again before
+  writing.
 
 ## What is new in 0.5.1
 
@@ -187,13 +209,24 @@ Story details.
 On the Export page, choose one of:
 
 - **PDF** — one file for the whole book, with a title page, contents page and a
-  bookmark per chapter. Starts with the cover when one is set.
+  bookmark per chapter. Starts with the cover when one is set. Characters
+  outside WinAnsi, such as emoji, appear as `?`. Use DOCX or EPUB for those.
 - **Word (`.docx`)** — title page, contents and every chapter as Heading 1.
 - **EPUB (`.epub`)** — a book for e-readers with a cover page, title page, table
   of contents and one chapter per section.
-- **Text per chapter** — plain `.txt` files named `01_chapter.txt`, …
+- **Text per chapter** — UTF-8 files such as `Book_01_Arrival.txt`. At 100
+  chapters the numbering changes to `001`, `002`, etc. Export into a fresh
+  folder to avoid mixing these files with older two-digit exports.
 
-Fenstead never uploads anything; export writes to the folder you choose.
+PDF, Word and EPUB recognise `[center]`, `[b]`, `[i]` and `[u]` tags,
+including nested tags and tags inside a sentence. For example,
+`[i]dinokm[/i], [i]drem[/i] and [i]lok[/i]` renders three italic words with
+normal punctuation and spaces. `[center]` centres the paragraph. Text export
+keeps the words and removes the recognised tags. Unknown brackets such as
+`[Note]` stay literal. The manuscript stays unchanged.
+
+Export writes locally to the folder you choose. AI requests send text to
+the endpoint you configure.
 
 ## Connecting your AI partner
 
@@ -215,9 +248,9 @@ trying things out and for screenshots.
 
 ## Download
 
-The Windows build is published on the
-[Releases page](https://github.com/truekry/Fenstead/releases/latest). It is a
-single portable executable — `Fenstead-0.5.1.exe` — double-click, no installation. The
+Published builds are on the
+[Releases page](https://github.com/truekry/Fenstead/releases/latest). The Windows build is a
+single portable executable — `Fenstead-1.0.0.exe` — double-click, no installation. The
 file is not code-signed, so Windows SmartScreen may ask once on first start.
 
 ## Building from source
@@ -244,7 +277,7 @@ cd app
 cargo test
 ```
 
-The default suite runs 394 offline tests. Another 16 tests are opt-in.
+The default Windows suite runs 543 offline tests. Another 19 tests are opt-in.
 To test chapter memory and lorebook updates with two synthetic German
 chapters, use a local OpenAI-compatible endpoint reporting at least 32,768
 tokens of context. The following command runs only these two live tests.

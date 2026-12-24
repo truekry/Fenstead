@@ -63,9 +63,18 @@ fn a_zero_word_target_asks_for_the_whole_window() {
     let room = reply_budget(&settings, "Tell me a story.", &[], "", u32::MAX).expect("room");
     assert!(room > settings.max_tokens, "room was {room}");
     assert!(room < 8192, "room was {room}");
-    // A word target still respects the global cap.
+}
+
+#[test]
+fn only_chapter_blocks_with_known_context_raise_the_reply_limit() {
+    let mut settings = AiSettings::default();
     settings.max_tokens = 500;
+    reserve_chapter_reply(&mut settings, 1200);
+    assert_eq!(reply_token_wish(&settings, 1200), 500);
+    settings.context_limit = 8192;
     assert_eq!(reply_token_wish(&settings, 240), 500);
+    reserve_chapter_reply(&mut settings, 1200);
+    assert_eq!(reply_token_wish(&settings, 1200), 3700);
 }
 
 #[test]

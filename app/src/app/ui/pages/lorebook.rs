@@ -2,13 +2,9 @@
 
 use super::*;
 
-/// A card needs the whole page below 980 px; above it two cards fit side by side.
+/// Reserve room for the category and three status badges on every card.
 pub(crate) fn lore_columns(width: f32) -> usize {
-    if width >= 980.0 {
-        2
-    } else {
-        1
-    }
+    (width / 335.0).floor().max(1.0) as usize
 }
 
 impl FolioApp {
@@ -54,7 +50,6 @@ impl FolioApp {
                     .inner_margin(Margin::symmetric(34, 20)),
             )
             .show(ctx, |ui| {
-                let columns = lore_columns(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -120,17 +115,15 @@ impl FolioApp {
                     return;
                 }
 
-                field_label(ui, "Search");
-                ui.add(
-                    TextEdit::singleline(&mut self.lore_search)
-                        .id(Id::new("lorebook-search"))
-                        .font(FontId::proportional(12.5))
-                        .frame(true)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(9.0);
-                field_label(ui, "Category");
                 ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        TextEdit::singleline(&mut self.lore_search)
+                            .id(Id::new("lorebook-search"))
+                            .hint_text("Search lorebook")
+                            .font(FontId::proportional(12.5))
+                            .margin(Margin::symmetric(8, 5))
+                            .desired_width((ui.available_width() - 380.0).clamp(180.0, 420.0)),
+                    );
                     for category in ["All", "Character", "Place", "Faction", "Item", "Lore"] {
                         let active = filter == category;
                         if filter_chip(ui, category, active).clicked() {
@@ -153,18 +146,9 @@ impl FolioApp {
                     })
                     .collect();
                 ui.label(
-                    RichText::new(format!(
-                        "{} of {} entries",
-                        visible.len(),
-                        entries.len()
-                    ))
-                    .size(9.5)
-                    .color(C::muted()),
-                );
-                ui.label(
-                    RichText::new("Right-click an entry to edit, pin or delete it.")
-                        .size(9.5)
-                        .color(C::hint()),
+                    RichText::new(format!("{} of {} entries   ·   Click to open   ·   Right-click to pin or delete", visible.len(), entries.len()))
+                        .size(10.5)
+                        .color(C::muted()),
                 );
                 ui.add_space(4.0);
 
@@ -191,27 +175,24 @@ impl FolioApp {
                 }
 
                 let lower_body = body.to_lowercase();
-                let gap = ui.spacing().item_spacing.y;
+                ui.spacing_mut().item_spacing = Vec2::splat(12.0);
                 ScrollArea::vertical()
                     .id_salt("lorebook-grid")
                     .max_height((ui.available_height() - 8.0).max(120.0))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        let mut index = 0usize;
-                        while index < visible.len() {
-                            // One row at a time keeps cards in a row aligned and
-                            // gives each cell exactly half the page when wide.
+                        let columns = lore_columns(ui.available_width());
+                        for row in visible.chunks(columns) {
                             ui.columns(columns, |cells| {
-                                for cell in cells.iter_mut() {
-                                    let Some(entry) = visible.get(index) else {
-                                        break;
-                                    };
-                                    index += 1;
+                                for (cell, entry) in cells.iter_mut().zip(row) {
                                     let matched = entry.matched_term(&lower_body);
                                     let focused = focus.as_deref() == Some(entry.key.as_str());
                                     let response =
                                         lore_card(cell, entry, matched.as_deref(), focused);
+                                    if response.clicked() {
+                                        edit_entry = Some(Some(entry.key.clone()));
+                                    }
                                     if focused && scroll_to_focus {
                                         response.scroll_to_me(Some(Align::Center));
                                     }
@@ -240,7 +221,6 @@ impl FolioApp {
                                     }
                                 }
                             });
-                            ui.add_space(gap + 2.0);
                         }
                     });
             });
@@ -274,12 +254,54 @@ impl FolioApp {
 
 #[cfg(test)]
 mod tests {
-    use super::lore_columns;
+    use super::*;
+
+    #[test]
+    fn long_lore_cards_keep_their_grid_through_the_last_row() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx, theme::Look::Paper, None);
+        let mut entry = Library::sample().stories[0].lore[0].clone();
+        entry.pinned = true;
+        entry.invented = true;
+        entry.aliases = "W".repeat(150);
+        entry.triggers = "harbour, ship, lighthouse".repeat(10);
+        for (width, count) in [(696.0, 10), (1096.0, 11), (1576.0, 25)] {
+            let mut cards = Vec::new();
+            let columns = lore_columns(width);
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                cards.clear();
+                CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = Vec2::splat(12.0);
+                    for start in (0..count).step_by(columns) {
+                        ui.columns(columns, |cells| {
+                            for cell in cells.iter_mut().take(count - start) {
+                                let long = cards.len() % 2 == 1;
+                                entry.name = "W".repeat(if long { 180 } else { 4 });
+                                entry.description = "Some text. ".repeat(if long { 100 } else { 0 });
+                                cards.push(lore_card(cell, &entry, Some("ship"), false).rect);
+                            }
+                        });
+                    }
+                });
+            });
+            assert_eq!(cards.len(), count);
+            for (i, card) in cards.iter().enumerate() {
+                assert!((card.width() - 1.5 * card.height()).abs() < 2.0, "{card:?}");
+                assert!((card.left() - cards[i % columns].left()).abs() < 1.0);
+                assert_eq!(card.top(), cards[i / columns * columns].top());
+                if i >= columns {
+                    assert!(card.top() > cards[i - columns].bottom());
+                }
+            }
+        }
+    }
 
     #[test]
     fn lore_grid_breakpoints() {
-        assert_eq!(lore_columns(979.0), 1);
-        assert_eq!(lore_columns(980.0), 2);
-        assert_eq!(lore_columns(1400.0), 2);
+        assert_eq!(lore_columns(669.0), 1);
+        assert_eq!(lore_columns(696.0), 2);
+        assert_eq!(lore_columns(1096.0), 3);
+        assert_eq!(lore_columns(1576.0), 4);
     }
 }

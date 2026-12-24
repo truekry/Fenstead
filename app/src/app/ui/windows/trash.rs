@@ -148,7 +148,7 @@ impl FolioApp {
                             if self.trash.is_empty() {
                                 C::muted()
                             } else {
-                                C::red_deep()
+                                C::red()
                             },
                         ))
                         .fill(C::soft())

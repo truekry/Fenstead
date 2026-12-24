@@ -102,6 +102,7 @@ impl FolioApp {
             self.summary_run = None;
             self.summary_queue.clear();
             self.summary_batch = None;
+            self.generate_after_summaries = false;
         }
         if self
             .draft_live
@@ -174,6 +175,7 @@ impl FolioApp {
             self.summary_run = None;
             self.summary_queue.clear();
             self.summary_batch = None;
+            self.generate_after_summaries = false;
         }
         if self
             .draft_live
@@ -379,30 +381,65 @@ impl FolioApp {
     }
 
     /// Remove everything in the bin for good. There is no Undo afterwards.
+    /// The covers go only after the empty bin is durably on disk, and never
+    /// when a book still open in the library uses the same cover.
     pub(crate) fn empty_trash_now(&mut self) {
         let count = self.trash.len();
-        let covers: Vec<String> = self
-            .trash
+        let old_trash = std::mem::take(&mut self.trash);
+        self.confirm = None;
+        if self.store.is_none() {
+            self.trash = old_trash;
+            self.notify(
+                "The bin could not be emptied: the data folder is not open.",
+                true,
+            );
+            return;
+        }
+        // A delete notice that is still up would offer an Undo for an item that
+        // may no longer exist.
+        self.toast = None;
+        self.mark_dirty();
+        self.save_now();
+        if self.dirty {
+            self.trash = old_trash;
+            if self
+                .toast
+                .as_ref()
+                .is_none_or(|toast| !toast.error)
+            {
+                self.notify("The bin could not be emptied; it was left as it was.", true);
+            }
+            return;
+        }
+        let live_covers: HashSet<String> = self
+            .library
+            .stories
             .iter()
-            .filter_map(|item| match item {
-                TrashItem::Story { story, .. } if !story.cover.is_empty() => {
-                    Some(story.cover.clone())
-                }
-                _ => None,
-            })
+            .map(|story| cover_key(&story.cover))
+            .filter(|cover| !cover.is_empty())
             .collect();
-        self.trash.clear();
-        if let Some(dir) = self.cover_dir.clone() {
+        let mut covers: Vec<String> = Vec::new();
+        for item in &old_trash {
+            if let TrashItem::Story { story, .. } = item {
+                let file = cover_name(&story.cover);
+                if !file.is_empty()
+                    && !live_covers.contains(&cover_key(&file))
+                    && !covers.iter().any(|candidate| cover_key(candidate) == cover_key(&file))
+                {
+                    covers.push(file);
+                }
+            }
+        }
+        let cover_dir = self
+            .cover_dir
+            .clone()
+            .or_else(|| self.store.as_ref().map(|store| store.dir().to_path_buf()));
+        if let Some(dir) = cover_dir {
             for file in covers {
                 let _ = crate::model::remove_cover(&dir, &file);
                 self.cover_textures.remove(&file);
             }
         }
-        self.confirm = None;
-        // A delete notice that is still up would offer an Undo for an item that
-        // no longer exists.
-        self.toast = None;
-        self.mark_dirty();
         self.notify(
             format!("Bin emptied. {} removed.", plural(count, "item", "items")),
             false,
@@ -519,17 +556,238 @@ impl FolioApp {
     }
 }
 
-/// The bin lives beside the books, so a confirmed delete can be undone after a
-/// restart too. A missing or broken bin file simply means an empty bin.
-pub(crate) fn load_trash(dir: &Path) -> Vec<TrashItem> {
-    crate::model::read_text(&dir.join("trash.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+/// What opening the bin found. `unbacked` means the file was damaged or
+/// unreadable and could not be moved aside; it must be kept before any fresh
+/// bin is written.
+#[derive(Default)]
+pub(crate) struct LoadedTrash {
+    pub items: Vec<TrashItem>,
+    pub warnings: Vec<String>,
+    pub unbacked: bool,
+    /// One past the highest id in the file as read, before stale entries are
+    /// dropped. A later delete must not reuse an id still on disk.
+    pub next_id: u64,
 }
 
-pub(crate) fn save_trash(dir: &Path, trash: &[TrashItem]) {
-    if let Ok(text) = serde_json::to_string_pretty(trash) {
-        let _ = crate::model::write_atomic(&dir.join("trash.json"), &text);
+/// The bin lives beside the books, so a confirmed delete can be undone after a
+/// restart too. A missing bin file means an empty bin; a broken or unreadable
+/// one is kept as `trash.json.broken-*` and reported instead of being treated
+/// as empty and overwritten.
+pub(crate) fn load_trash(dir: &Path, library: &Library) -> LoadedTrash {
+    let path = dir.join("trash.json");
+    let mut loaded = LoadedTrash::default();
+    let items = match crate::model::read_text(&path) {
+        Ok(text) => match serde_json::from_str::<Vec<TrashItem>>(&text) {
+            Ok(items) => items,
+            Err(error) => {
+                let backup = crate::model::keep_damaged(&path);
+                loaded.unbacked = backup.is_none();
+                loaded.warnings.push(format!(
+                    "trash.json could not be read: {error}. It was kept as {}.",
+                    backup
+                        .map(|backup| backup.display().to_string())
+                        .unwrap_or_else(|| path.display().to_string())
+                ));
+                Vec::new()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            let backup = crate::model::keep_damaged(&path);
+            loaded.unbacked = backup.is_none();
+            loaded.warnings.push(format!(
+                "trash.json could not be read: {error}. It was kept as {}.",
+                backup
+                    .map(|backup| backup.display().to_string())
+                    .unwrap_or_else(|| path.display().to_string())
+            ));
+            Vec::new()
+        }
+    };
+    loaded.next_id = items
+        .iter()
+        .map(|item| item.id().saturating_add(1))
+        .max()
+        .unwrap_or(1);
+    // A save that stopped between writing the books and writing the final bin
+    // leaves both copies behind. When the item is already back in the library,
+    // the live copy wins and the stale bin entry is dropped.
+    loaded.items = items
+        .into_iter()
+        .filter(|item| !already_restored(item, library))
+        .collect();
+    loaded
+}
+
+/// Keep a bin file that could not be read at startup aside once it is free.
+/// Until then the caller must not write a fresh bin over it.
+pub(crate) fn keep_unbacked_trash(dir: &Path) -> Result<(), String> {
+    let path = dir.join("trash.json");
+    if !path.exists() {
+        return Ok(());
     }
+    if crate::model::keep_damaged(&path).is_some() {
+        return Ok(());
+    }
+    Err(format!(
+        "trash.json could not be read and could not be kept aside at {}.",
+        path.display()
+    ))
+}
+
+fn already_restored(item: &TrashItem, library: &Library) -> bool {
+    match item {
+        TrashItem::Story { story, .. } => library
+            .story(&story.key)
+            .is_some_and(|live| live.created_at == story.created_at),
+        TrashItem::Chapter {
+            story_id, chapter, ..
+        } => library
+            .story(story_id)
+            .is_some_and(|story| story.chapter(&chapter.key).is_some()),
+        TrashItem::Lore {
+            story_id, entry, ..
+        } => library
+            .story(story_id)
+            .is_some_and(|story| story.lore.iter().any(|candidate| candidate.key == entry.key)),
+    }
+}
+
+/// The bare file name a story's cover field points at inside `stories\`.
+fn cover_name(cover: &str) -> String {
+    Path::new(cover.trim())
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn cover_key(cover: &str) -> String {
+    let name = cover_name(cover);
+    #[cfg(windows)]
+    {
+        name.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        name
+    }
+}
+
+fn trash_text(trash: &[TrashItem]) -> Result<String, String> {
+    serde_json::to_string_pretty(trash)
+        .map_err(|error| format!("The trash could not be prepared: {error}"))
+}
+
+fn write_trash_text(dir: &Path, text: &str) -> Result<(), String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|error| format!("The data folder could not be created: {error}"))?;
+    let path = dir.join("trash.json");
+    crate::model::write_atomic(&path, text)
+        .map_err(|error| format!("The trash could not be saved: {error}"))
+}
+
+/// Read what is on disk right now; a damaged file is kept aside first. Fails
+/// when the file is damaged or unreadable and cannot be kept, so nothing may
+/// overwrite it.
+fn same_trash_item(left: &TrashItem, right: &TrashItem) -> bool {
+    match (
+        serde_json::to_string(left),
+        serde_json::to_string(right),
+    ) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn read_existing_trash(dir: &Path) -> Result<Vec<TrashItem>, String> {
+    let path = dir.join("trash.json");
+    match crate::model::read_text(&path) {
+        Ok(text) => match serde_json::from_str::<Vec<TrashItem>>(&text) {
+            Ok(items) => Ok(items),
+            Err(error) => {
+                if crate::model::keep_damaged(&path).is_none() {
+                    return Err(format!(
+                        "trash.json is damaged ({error}) and could not be kept aside at {}.",
+                        path.display()
+                    ));
+                }
+                Ok(Vec::new())
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => {
+            if crate::model::keep_damaged(&path).is_none() {
+                return Err(format!(
+                    "trash.json could not be read ({error}) and could not be kept aside at {}.",
+                    path.display()
+                ));
+            }
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// Put every item that is in memory and not yet in `trash.json` there before
+/// the books are saved. A deleted book may only lose its file after its copy
+/// in the bin is safely on disk.
+pub(crate) fn protect_trash_for_save(dir: &Path, trash: &[TrashItem]) -> Result<(), String> {
+    if trash.is_empty() {
+        return Ok(());
+    }
+    let mut merged = read_existing_trash(dir)?;
+    let mut changed = false;
+    for item in trash {
+        match merged.iter().position(|existing| existing.id() == item.id()) {
+            Some(position) => {
+                // An id alone is not proof the copy on disk is this item: a
+                // restored book could have been deleted again with a stale id
+                // left in the bin. Keep the newer copy on disk.
+                if !same_trash_item(&merged[position], item) {
+                    merged[position] = item.clone();
+                    changed = true;
+                }
+            }
+            None => {
+                merged.push(item.clone());
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    let text = trash_text(&merged)?;
+    write_trash_text(dir, &text)
+}
+
+/// Write the bin as the window holds it. A damaged or unreadable file is kept
+/// aside first; the error travels back to the author instead of being ignored.
+pub(crate) fn save_trash(dir: &Path, trash: &[TrashItem]) -> Result<(), String> {
+    let path = dir.join("trash.json");
+    let text = trash_text(trash)?;
+    match crate::model::read_text(&path) {
+        Ok(existing) => {
+            if serde_json::from_str::<Vec<TrashItem>>(&existing).is_err() {
+                if crate::model::keep_damaged(&path).is_none() {
+                    return Err(format!(
+                        "trash.json is damaged and could not be kept aside at {}.",
+                        path.display()
+                    ));
+                }
+            } else if existing == text {
+                return Ok(());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            if crate::model::keep_damaged(&path).is_none() {
+                return Err(format!(
+                    "trash.json could not be read ({error}) and could not be kept aside at {}.",
+                    path.display()
+                ));
+            }
+        }
+    }
+    write_trash_text(dir, &text)
 }

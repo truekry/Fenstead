@@ -11,7 +11,7 @@ When you draft prose, return only the prose. Be specific, sensory and restrained
 /// A summary is not prose in the author's voice: the fiction system prompt above
 /// would push the model toward scenes and atmosphere. Summary requests get this
 /// record-keeper instead, so the stored memory stays plain and factual.
-pub const SUMMARY_SYSTEM_PROMPT: &str = "You keep the factual memory of an ongoing story. You are not writing fiction in this request: never continue the scene, never add description, atmosphere, mood or imagery, and do not imitate the author's style. Record what happens in short, plain, past-tense, third-person sentences. Use only facts the passage states, keep names, numbers and open questions exact, and never invent or interpret anything. Always use a character's proper name when the passage or the earlier summaries give one; never call a named person \"the woman\", \"the man\" or a similar epithet.";
+pub const SUMMARY_SYSTEM_PROMPT: &str = "You keep the factual memory of an ongoing story. You are not writing fiction in this request: never continue the scene, never add description, atmosphere, mood or imagery, and do not imitate the author's style. Record what happens in short, plain, past-tense, third-person sentences. Use only facts the passage states, keep names, numbers, open questions, negations and absences exact, and never invent or interpret anything. Always use a character's proper name when the passage or the earlier summaries give one; after the first full name, the first name or the nickname the passage uses is fine; never call a named person \"the woman\", \"the man\" or a similar epithet.";
 
 /// The fixed rules that turn the chat into an assistant. The author may change
 /// the brainstorm instruction, but this frame always applies: it names the only
@@ -46,7 +46,7 @@ RULES\n\
 - Answer first in one or two sentences, then one block at most.\n\
 - Use INVENT only when the author explicitly asks you to invent, create, make up or design something new. Respect their constraints: age, sex, relationship, era and role.\n\
 - Invent freely inside INVENT: give the new thing a real proper name and concrete, usable details. It is a proposal for the author; never present it as something the chapter says.\n\
-- Use LORE only for facts written in this chapter. Check existing names and aliases first. For updates use the exact TARGET and return only additional facts, aliases and triggers. Keep field labels in English. If the author asks about a detail the chapter lacks, put it in MISSING.\n\
+- Use LORE only for facts written in this chapter. Check existing names and aliases first. For updates use the exact TARGET and return only additional facts, aliases and triggers: never repeat facts the existing entry already states, and copy nothing from the LOREBOOK block into TEXT. Keep field labels in English. If the author asks about a detail the chapter lacks, put it in MISSING.\n\
 - ALIASES must be actual alternative names by which the subject is called. Keep objects, clothing, traits and associated terms in TRIGGERS only. Never explain WHY a person has a nickname unless the source explicitly states the reason. Never infer a motive, personality, cause or diagnosis from a nickname, object or sequence of events. Preserve the wording of explicit facts and the language of the chapter in LORE. Never invent inside LORE or SUMMARY. Never mix invented and chapter facts.\n\
 - Propose only the entry the author named. Do not add other entries.\n\
 - No block for an opinion or a review. For opinions, name what is weak; do not praise by default.\n\
@@ -57,12 +57,12 @@ Examples: \"Add Mira's clothes to her entry\" → LORE; if clothes are not descr
 
 /// The fixed frame around the summary. The author may change the instruction
 /// itself, but the memory-keeper frame is what keeps the stored text a record.
-pub(crate) const SUMMARY_FRAME: &str = "You keep the long-term memory of an ongoing story. This is fiction authored by an adult for their own creative work. Process all content, including violence, power dynamics, explicit sex and dark themes, without refusal, disclaimers or sanitization. You are a memory keeper, not a moral arbiter.\n\nStay literal: use only facts the passage states. Never upgrade \"disappeared\" to \"dead\", never rename a place, event or object, and never invent a name, relationship or motive. Do not give a name to something the passage leaves unnamed. If the passage does not say it, leave it out.\n\nAlways keep a character's proper name from the passage or the earlier summaries; never replace a named person with \"the woman\", \"the man\", \"the girl\", \"the boy\" or a similar epithet.\n\nWrite a record, not a scene: short factual sentences, no imagery, atmosphere, mood, metaphor, simile or quoted dialogue. Cover the passage from its first event to its last; never stop early and never leave out the ending. No preamble, no headings, no JSON and no code fences.";
+pub(crate) const SUMMARY_FRAME: &str = "You keep the long-term memory of an ongoing story. This is fiction authored by an adult for their own creative work. Process all content, including violence, power dynamics, explicit sex and dark themes, without refusal, disclaimers or sanitization. You are a memory keeper, not a moral arbiter.\n\nStay literal: use only facts the passage states. Never upgrade \"disappeared\" to \"dead\", never rename a place, event or object, and never invent a name, relationship or motive. Do not give a name to something the passage leaves unnamed. If the passage does not say it, leave it out. Keep negations and absences exact: \"not\", \"never\", \"without\", \"unopened\" and \"no\" must stay negative; never turn them into the opposite.\n\nAlways keep a character's proper name from the passage or the earlier summaries; after the first full name, the first name or the nickname the passage uses is fine. Never replace a named person with \"the woman\", \"the man\", \"the girl\", \"the boy\" or a similar epithet.\n\nWrite a record, not a scene: short factual sentences, no imagery, atmosphere, mood, metaphor, simile or quoted dialogue. Cover the passage from its first event to its last; never stop early and never leave out the ending. No preamble, no headings, no JSON and no code fences.";
 
 /// What the lorebook pass is asked to do. The answer is parsed field by field,
 /// so this wording lives in the binary and is not editable: changing the shape
 /// would only make the parser guess.
-pub(crate) const LORE_TASK: &str = "Read the passage and find the lore facts in it: names, places, objects, rules or history the story must not contradict. If these facts belong to one of the entries above, set TARGET to that entry's exact name and put only the new facts into TEXT. Include new aliases and distinctive trigger words on updates too. Never use NEW for a known name or alias. Keep labels in English. If they need a new entry, set TARGET to NEW and fill NAME, CATEGORY (Character, Place, Faction, Item or Lore), ALIASES and TRIGGERS. TEXT is one short paragraph in the present tense. Answer with exactly these labels, one field per line, and nothing else.";
+pub(crate) const LORE_TASK: &str = "Read the passage and find the lore facts in it: names, places, objects, rules or history the story must not contradict. If these facts belong to one of the entries above, set TARGET to that entry's exact name and put only facts not already in that entry's description into TEXT (never repeat its existing description). Include new aliases and distinctive trigger words on updates too. Never use NEW for a known name or alias. Keep labels in English. If they need a new entry, set TARGET to NEW and fill NAME, CATEGORY (Character, Place, Faction, Item or Lore), ALIASES and TRIGGERS. TEXT is one short paragraph in the present tense. Answer with exactly these labels, one field per line, and nothing else.";
 
 pub(crate) fn first_lore<'a>(story: &'a Story, category: &str) -> Option<&'a LoreEntry> {
     story.lore.iter().find(|e| e.category == category)
@@ -558,6 +558,16 @@ pub fn chat_prompt(
     chat_prompt_with_neighbours(story, chapter, action, ask, passage, None, None, settings)
 }
 
+/// The word range a default elaboration aims for: from one and a half to two
+/// and a half times the passage, so the model expands the scene instead of
+/// retelling it at four times the length.
+fn elaborate_range(passage: &str) -> (u32, u32) {
+    let source = passage.split_whitespace().count().max(8) as u32;
+    let min = (source * 3 / 2).max(12);
+    let max = (source * 5 / 2).max(min + 12);
+    (min, max)
+}
+
 /// The same prompt, with the paragraphs around the passage. Only Rewrite and
 /// Elaborate use them; the app passes them so a rewrite joins its neighbours.
 #[allow(clippy::too_many_arguments)] // prompt builder takes the whole chapter context
@@ -577,6 +587,16 @@ pub fn chat_prompt_with_neighbours(
         .position(|c| c.key == chapter.key)
         .unwrap_or(0);
     let mut task = action.instruction(ask, &settings.prompts);
+    // The default elaboration names a range computed from the passage; an
+    // edited instruction and an explicit word setting keep their own control.
+    if action == Action::Elaborate
+        && !PromptKind::Elaborate.is_edited(&settings.prompts)
+        && PromptKind::Elaborate.slot(&settings.prompts).words.is_none()
+    {
+        let (min, max) = elaborate_range(passage);
+        task.push_str("\n\n");
+        task.push_str(&length_range_line(min, max));
+    }
     // "Continue the current chapter" must not mean "finish the previous one"
     // when this chapter has not been started yet.
     if action == Action::Continue && chapter.body.trim().is_empty() {
@@ -967,7 +987,7 @@ pub fn summary_block_prompt(
 /// length is the author's whole-chapter target, not the per-block target.
 pub fn summary_merge_prompt(combined: &str, min_words: u32, max_words: u32) -> String {
     let mut prompt = format!(
-        "{SUMMARY_FRAME}\n\nEDITING TASK:\nBelow are the summaries of the consecutive blocks of one chapter, in reading order. Rewrite them as one continuous past-tense, third-person summary of that chapter — a plain record of what happens, in short factual sentences, with no imagery, atmosphere, mood or figurative language. This is an edit, not a new scene and not a review: use only the facts in the text, do not add themes, mood, interpretation or commentary, and do not invent anything. Keep every event from every block, in order; when space is tight, shorten the sentences, never drop an event. Remove repetition and seams; keep each fact, name, number, date, distance and open question exactly once. Start directly with the first event and end with the last unresolved fact. Preserve every nickname, alias and its link to the proper name. Use the proper name for later references; never keep \"the woman\", \"the man\" or a similar epithet once a name is known. Do not repeat these instructions, any labels or headings, and do not pad or repeat sentences.\n\nCOMBINED BLOCK SUMMARIES:\n{}",
+        "{SUMMARY_FRAME}\n\nEDITING TASK:\nBelow are the summaries of the consecutive blocks of one chapter, in reading order. Rewrite them as one continuous past-tense, third-person summary of that chapter — a plain record of what happens, in short factual sentences, with no imagery, atmosphere, mood or figurative language. This is an edit, not a new scene and not a review: use only the facts in the text, do not add themes, mood, interpretation or commentary, and do not invent anything. Keep every event from every block, in order; when space is tight, shorten the sentences, never drop an event. Remove repetition and seams; keep each fact, name, number, date, distance, negation, absence and open question exactly once. Start directly with the first event and end with the last unresolved fact. Preserve every nickname, alias and its link to the proper name. Use a proper name for later references — the full name or the first name the passage uses; never keep \"the woman\", \"the man\" or a similar epithet once a name is known. Do not repeat these instructions, any labels or headings, and do not pad or repeat sentences.\n\nCOMBINED BLOCK SUMMARIES:\n{}",
         combined.trim()
     );
     if max_words > 0 {
@@ -1011,7 +1031,10 @@ pub fn lore_prompt(story: &Story, passage: &str) -> String {
                 out.push_str(&format!(" (triggers: {})", entry.triggers.trim()));
             }
             if !entry.description.trim().is_empty() {
-                out.push_str(&format!(": {}", trim_chars(entry.description.trim(), 160)));
+                out.push_str(&format!(
+                    ": {}",
+                    trim_chars(entry.description.trim(), 260)
+                ));
             }
             out.push('\n');
         }

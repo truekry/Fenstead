@@ -237,6 +237,56 @@ pub(crate) enum SteeringAction {
     Stop,
 }
 
+/// What the draft block of one chapter should show: whether the live draft
+/// belongs to it, whether its own request is streaming, and whether the stored
+/// error belongs to it as well.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct DraftView {
+    live: bool,
+    streaming: bool,
+    error: bool,
+}
+
+/// Resolve the draft block of `story_id` / `chapter_id`. A live draft, a
+/// streaming job and a stored error are only shown on the chapter they belong
+/// to, so switching chapters never offers Stop for another chapter's request.
+fn draft_view(
+    job: Option<&Job>,
+    draft_live: Option<&LiveDraft>,
+    gen_run: Option<&GenChapterRun>,
+    stored: Option<&Draft>,
+    error: Option<&str>,
+    story_id: &str,
+    chapter_id: &str,
+) -> DraftView {
+    let live_here = draft_live
+        .is_some_and(|live| live.story_id == story_id && live.chapter_id == chapter_id);
+    let job_here = job.is_some_and(|job| job.story_id == story_id && job.chapter_id == chapter_id);
+    let gen_here = gen_run
+        .is_some_and(|run| run.story_id == story_id && run.chapter_id == chapter_id);
+    let generating_here = job_here
+        && gen_here
+        && job.is_some_and(|job| matches!(&job.kind, JobKind::GenerateChapter { .. }));
+    let prose_here = job_here
+        && job.is_some_and(
+            |job| matches!(&job.kind, JobKind::Action(action) if action.is_prose()),
+        );
+    let stored_generated = stored.is_some_and(|draft| draft.action == "generate");
+    let (live, streaming, owner) = if live_here {
+        (true, prose_here || generating_here, true)
+    } else if gen_here && stored_generated {
+        // The planning phase has no live draft yet, but Stop must stay reachable.
+        (false, generating_here, true)
+    } else {
+        (false, false, false)
+    };
+    DraftView {
+        live,
+        streaming,
+        error: owner && error.is_some(),
+    }
+}
+
 /// What the author chose inside a draft block.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DraftAction {
@@ -524,11 +574,20 @@ impl Probe {
     }
 }
 
+/// One chapter a replacement changed, so Undo can put it back only while the
+/// chapter still holds the replaced text.
+#[derive(Clone)]
+pub(crate) struct ReplaceChange {
+    chapter_id: String,
+    before: String,
+    after: String,
+}
+
 /// Chapter bodies from before a book-wide replacement, so it can be undone.
 #[derive(Clone)]
 pub(crate) struct ReplaceUndo {
     story_id: String,
-    chapters: Vec<(String, String)>,
+    chapters: Vec<ReplaceChange>,
 }
 
 #[derive(Clone)]
@@ -608,6 +667,10 @@ enum Confirm {
     },
     EmptyTrash {
         count: usize,
+    },
+    /// The window was asked to close while unsaved changes could not be saved.
+    CloseUnsaved {
+        error: String,
     },
 }
 
@@ -867,11 +930,44 @@ pub struct FolioApp {
     /// Files that would be replaced if the export ran now. While this is set,
     /// the dialog asks before writing anything.
     export_existing: Option<Vec<String>>,
+    /// Fingerprints of the files that were shown in that question, so Replace
+    /// never overwrites a file that changed, vanished or appeared meanwhile.
+    export_existing_stamps: Option<Vec<ExistingFile>>,
     /// The last export's result: true for success, with the message shown
     /// under the dialog's buttons.
     export_status: Option<(bool, String)>,
     /// The folder that was written to, so it can be opened in Explorer.
     export_written: Option<PathBuf>,
+}
+
+impl FolioApp {
+    /// Catch a normal window close while edits are unsaved: try to save first,
+    /// and if that fails keep the window open and ask in the confirm modal
+    /// whether to keep editing or close without saving. Screenshot runs are
+    /// left alone so their automatic close is never held up.
+    pub(crate) fn handle_close_request(&mut self, ctx: &egui::Context) {
+        if self.shot.is_some() {
+            return;
+        }
+        if !ctx.input(|input| input.viewport().close_requested()) {
+            return;
+        }
+        if !self.dirty {
+            return;
+        }
+        self.save_now();
+        if !self.dirty {
+            return;
+        }
+        let error = self
+            .toast
+            .as_ref()
+            .map(|toast| toast.text.clone())
+            .unwrap_or_else(|| "The library could not be saved.".to_string());
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        self.confirm = Some(Confirm::CloseUnsaved { error });
+        ctx.request_repaint();
+    }
 }
 
 impl eframe::App for FolioApp {
@@ -912,6 +1008,7 @@ impl eframe::App for FolioApp {
         self.trash_window(ctx);
         self.ui_toast(ctx);
         self.autosave(ctx);
+        self.handle_close_request(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

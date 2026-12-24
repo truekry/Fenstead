@@ -28,6 +28,7 @@ pub(crate) struct SseLines {
 impl SseLines {
     pub(crate) fn push(&mut self, line: &str) -> Vec<SseFrame> {
         let line = line.trim_end_matches(['\r', '\n']);
+        let line = line.strip_prefix('\u{feff}').unwrap_or(line);
         if line.is_empty() {
             return self.take();
         }
@@ -92,6 +93,8 @@ pub(crate) fn stream_error(value: &Value) -> Option<String> {
         error["message"]
             .as_str()
             .or_else(|| error.as_str())
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
             .unwrap_or("the endpoint reported an error")
             .to_string(),
     )
@@ -128,7 +131,10 @@ pub(crate) fn apply_sse_frames(
 ) -> Result<(), String> {
     for frame in frames {
         match frame {
-            SseFrame::Done => *done = true,
+            SseFrame::Done => {
+                *done = true;
+                break;
+            }
             SseFrame::Data(payload) => {
                 // A keep-alive or an unknown dialect is skipped rather than
                 // ending a reply that is otherwise fine.
@@ -136,7 +142,11 @@ pub(crate) fn apply_sse_frames(
                     continue;
                 };
                 apply_stream_value(&value, text, truncated, on_delta)?;
-                *last = Some(value);
+                // A trailing usage or finish frame must not hide an earlier
+                // whole-message frame from the fallback below.
+                if extract_content(&value).is_some() {
+                    *last = Some(value);
+                }
             }
         }
     }
@@ -196,6 +206,12 @@ pub(crate) fn stream_once(
     cancel: &AtomicBool,
     on_delta: &mut dyn FnMut(&str),
 ) -> Result<Reply, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(Reply {
+            text: String::new(),
+            truncated: false,
+        });
+    }
     let url = endpoint(&settings.base_url);
     let body = chat_body(settings, messages, max_tokens, true);
     let agent = ureq::AgentBuilder::new()
@@ -226,6 +242,12 @@ pub(crate) fn stream_once(
         let body = response.into_string().unwrap_or_default();
         return Err(error_detail(status, &body));
     }
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(Reply {
+            text: String::new(),
+            truncated: false,
+        });
+    }
 
     let content_type = response
         .header("content-type")
@@ -235,12 +257,21 @@ pub(crate) fn stream_once(
         let body = response
             .into_string()
             .map_err(|e| format!("Could not read the reply: {e}"))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(Reply {
+                text: String::new(),
+                truncated: false,
+            });
+        }
         let value: Value = serde_json::from_str(&body).map_err(|_| {
             format!(
                 "The endpoint sent something that is not JSON: {}",
                 trim_chars(&body, 240)
             )
         })?;
+        if let Some(error) = stream_error(&value) {
+            return Err(format!("The endpoint stopped the reply: {error}"));
+        }
         let reply = extract_content(&value)
             .ok_or_else(|| format!("The reply had no text: {}", trim_chars(&body, 240)))?;
         if reply.trim().is_empty() {
@@ -273,11 +304,12 @@ pub(crate) fn stream_once(
             &mut done,
             on_delta,
         )?;
-        if done {
+        // A delta callback can cancel before the next blocking read.
+        if done || cancel.load(Ordering::Relaxed) {
             break;
         }
     }
-    if !done {
+    if !done && !cancel.load(Ordering::Relaxed) {
         let frames = lines.finish();
         apply_sse_frames(
             frames,
@@ -291,7 +323,7 @@ pub(crate) fn stream_once(
 
     // Some servers send the whole answer as `message.content` in the final
     // frame. That is not streamed, but it is still a usable reply.
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && !cancel.load(Ordering::Relaxed) {
         if let Some(value) = last.as_ref() {
             if let Some(content) = extract_content(value) {
                 if !content.trim().is_empty() {
@@ -329,6 +361,12 @@ pub fn stream_with_target(
     if settings.is_demo() {
         return Err("No endpoint is configured.".to_string());
     }
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(Reply {
+            text: String::new(),
+            truncated: false,
+        });
+    }
     let wanted = reply_token_wish(settings, target_words);
     let mut messages = messages_for(prompt, history, memory, system);
     let mut room = message_room(settings, &messages);
@@ -337,6 +375,7 @@ pub fn stream_with_target(
         return Err("Not enough context for the complete summary reply.".into());
     }
     let mut text = String::new();
+    let mut truncated = false;
     let mut rounds = 0;
     loop {
         rounds += 1;
@@ -350,21 +389,22 @@ pub fn stream_with_target(
         if rounds == 1 {
             text = reply.text;
         } else {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(Reply { text, truncated });
+            }
             let suffix = continuation_suffix(&text, &reply.text);
             if !suffix.is_empty() {
                 on_delta(&suffix);
             }
             text.push_str(&suffix);
         }
-        let unfinished = reply.truncated
+        truncated = reply.truncated;
+        let unfinished = truncated
             || (target_words > 0
                 && (rounds == 1 || system == Some(SUMMARY_SYSTEM_PROMPT))
                 && !ends_sentence(&text));
         if cancel.load(Ordering::Relaxed) {
-            return Ok(Reply {
-                text,
-                truncated: reply.truncated,
-            });
+            return Ok(Reply { text, truncated });
         }
         if !allow_continuation || target_words == 0 || !unfinished || rounds >= 3 {
             return Ok(Reply {

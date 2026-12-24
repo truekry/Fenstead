@@ -48,6 +48,51 @@ fn outline_entries(text: &str) -> Vec<(String, usize)> {
     entries
 }
 
+/// A drawn text run from a PDF content stream: text, font resource, x and y.
+fn drawn_words(pdf: &str) -> Vec<(String, String, f32, f32)> {
+    let mut runs = Vec::new();
+    for line in pdf.lines() {
+        if !line.starts_with("BT /F") || !line.ends_with(") Tj ET") {
+            continue;
+        }
+        let open = line.find(" (").expect("text start");
+        let close = line.rfind(") Tj ET").expect("text end");
+        let tokens: Vec<&str> = line[..open].split_whitespace().collect();
+        let text = line[open + 2..close]
+            .replace("\\(", "(")
+            .replace("\\)", ")")
+            .replace("\\\\", "\\");
+        runs.push((
+            text,
+            tokens[1].to_string(),
+            tokens[8].parse().expect("x"),
+            tokens[9].parse().expect("y"),
+        ));
+    }
+    runs
+}
+
+fn drawn_text<'a>(
+    runs: &'a [(String, String, f32, f32)],
+    wanted: &str,
+) -> &'a (String, String, f32, f32) {
+    runs.iter()
+        .find(|(text, _, _, _)| {
+            text.trim() == wanted || text.split_whitespace().any(|w| w == wanted)
+        })
+        .unwrap_or_else(|| panic!("no drawn word {wanted:?}"))
+}
+
+fn font_face(font: &str) -> Face {
+    match font {
+        "/F1" => Face::Roman,
+        "/F2" => Face::Bold,
+        "/F3" => Face::Italic,
+        "/F4" => Face::BoldItalic,
+        other => panic!("unexpected font {other}"),
+    }
+}
+
 #[test]
 fn bookmarks_jump_to_the_page_a_chapter_starts_on() {
     let story = sample();
@@ -229,9 +274,99 @@ fn a_word_wider_than_the_line_is_broken() {
 }
 
 #[test]
+fn long_words_after_prose_stay_within_the_margin() {
+    let word = "ÄW".repeat(150);
+    let lines = wrap(
+        &format!("Link: {word} end"),
+        BODY_SIZE,
+        text_width(),
+        Face::Roman,
+    );
+    assert_eq!(lines.concat().replace(' ', ""), format!("Link:{word}end"));
+    for line in lines {
+        assert!(measure(&line, BODY_SIZE, Face::Roman) <= text_width() + 0.01);
+    }
+}
+
+#[test]
 fn paragraphs_keep_blank_line_breaks_only() {
     let blocks = paragraphs("First line\nstill first.\n\nSecond block.");
     assert_eq!(blocks, vec!["First line still first.", "Second block."]);
+}
+
+#[test]
+fn centered_bbcode_lines_keep_their_own_face_and_position() {
+    let mut story = sample();
+    story.chapters.truncate(1);
+    let chapter = &mut story.chapters[0];
+    chapter.body = "Ufer\r\n[center][b]My little Pony[/b][/center]\r\n[center][i]Inquisition[/i][/center]\r\nDanach".into();
+    let end = chapter.body.chars().count();
+    chapter.formats = vec![crate::model::FormatRun {
+        start: end - 6,
+        end,
+        format: crate::model::RunFormat {
+            italic: true,
+            ..Default::default()
+        },
+    }];
+    let bytes = story_pdf(&story);
+    let pdf = String::from_utf8_lossy(&bytes);
+    for tag in ["[center]", "[/center]", "[b]", "[/b]", "[i]", "[/i]"] {
+        assert!(!pdf.contains(tag));
+    }
+    let runs = drawn_words(&pdf);
+    let coast = drawn_text(&runs, "Ufer");
+    let my = drawn_text(&runs, "My");
+    let pony = drawn_text(&runs, "Pony");
+    let inquisition = drawn_text(&runs, "Inquisition");
+    let danach = drawn_text(&runs, "Danach");
+    assert!(font_face(&coast.1) == Face::Roman);
+    assert!(font_face(&my.1) == Face::Bold);
+    assert!(font_face(&pony.1) == Face::Bold);
+    assert!(font_face(&inquisition.1) == Face::Italic);
+    assert!(font_face(&danach.1) == Face::Italic);
+    assert!((coast.2 - MARGIN_LEFT).abs() < 0.02);
+    assert!((danach.2 - MARGIN_LEFT).abs() < 0.02);
+    assert!(coast.3 > my.3 && my.3 > inquisition.3 && inquisition.3 > danach.3);
+
+    // The bold line is split into styled words but stays centered as a line.
+    let mut spans: Vec<&(String, String, f32, f32)> = runs
+        .iter()
+        .filter(|(_, _, _, y)| (*y - my.3).abs() < 0.001)
+        .collect();
+    spans.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+    let line: String = spans.iter().map(|(text, _, _, _)| text.as_str()).collect();
+    assert_eq!(line, "My little Pony");
+    let width: f32 = spans
+        .iter()
+        .map(|(text, font, _, _)| measure(text, BODY_SIZE, font_face(font)))
+        .sum();
+    let x = spans[0].2;
+    assert!((x + width / 2.0 - PAGE_WIDTH / 2.0).abs() < 0.05);
+    let italic_width = measure("Inquisition", BODY_SIZE, Face::Italic);
+    assert!((inquisition.2 + italic_width / 2.0 - PAGE_WIDTH / 2.0).abs() < 0.05);
+}
+
+#[test]
+fn literal_brackets_survive_while_inline_and_unclosed_tags_format() {
+    let mut story = sample();
+    story.chapters.truncate(1);
+    story.chapters[0].formats.clear();
+    story.chapters[0].body =
+        "A [note]\ncontinues.\n\n[center]unclosed\n\n[b]one[/b] [b]two[/b]".into();
+    let bytes = story_pdf(&story);
+    let pdf = String::from_utf8_lossy(&bytes);
+    assert!(pdf.contains("(A [note] continues.)"));
+    for tag in ["[center]", "[/center]", "[b]", "[/b]"] {
+        assert!(!pdf.contains(tag), "known tag {tag} leaked");
+    }
+    let runs = drawn_words(&pdf);
+    let unclosed = drawn_text(&runs, "unclosed");
+    assert!(font_face(&unclosed.1) == Face::Roman);
+    let width = measure("unclosed", BODY_SIZE, Face::Roman);
+    assert!((unclosed.2 + width / 2.0 - PAGE_WIDTH / 2.0).abs() < 0.05);
+    assert!(font_face(&drawn_text(&runs, "one").1) == Face::Bold);
+    assert!(font_face(&drawn_text(&runs, "two").1) == Face::Bold);
 }
 
 #[test]
@@ -312,4 +447,33 @@ fn a_cover_becomes_the_first_page_and_an_image_object() {
     // Page 0 (object 8) uses stream object 9, and that stream draws the cover.
     assert!(object_stream(&text, 9).contains("/CoverImage Do"));
     assert!(bytes.windows(jpeg.len()).any(|window| window == jpeg));
+}
+
+#[test]
+fn an_empty_story_with_a_cover_still_builds_a_valid_pdf() {
+    let mut story = sample();
+    story.chapters.clear();
+    let mut jpeg = Vec::new();
+    let cover = image::RgbImage::new(123, 187);
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode_image(&cover)
+        .expect("cover jpeg");
+    let bytes = story_pdf_with_cover(&story, Some(&jpeg));
+    let text = String::from_utf8_lossy(&bytes);
+
+    assert_eq!(page_count(&bytes), 2, "cover and title page");
+    assert!(text.contains("/Subtype /Image"));
+    assert!(text.contains("/XObject << /CoverImage"));
+    assert!(text.contains("/Size 13"));
+    assert!(text.contains("12 0 obj"));
+    assert!(bytes.ends_with(b"%%EOF\n"));
+    // The xref entries point at their own objects even without an outline.
+    let xref_at = text.find("xref\n0 ").expect("xref");
+    let mut lines = text[xref_at..].lines().skip(3);
+    for expected in 1..=12 {
+        let line = lines.next().expect("xref entry");
+        let offset: usize = line[..10].parse().expect("offset");
+        let starts = format!("{expected} 0 obj\n");
+        assert!(bytes[offset..].starts_with(starts.as_bytes()));
+    }
 }
